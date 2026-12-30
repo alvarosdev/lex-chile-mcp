@@ -3,6 +3,7 @@ package bcn
 import (
 	"context"
 	"strings"
+	"unicode/utf8"
 )
 
 // NormaMatch is one section of a norm that matched an intra-norm search:
@@ -79,7 +80,7 @@ func searchNorma(norma NormaFull, query string) NormaSearchResult {
 				nameMatches = append(nameMatches, match)
 			} else if block, ok := blocks[part.I]; ok {
 				if piece, idx, found := firstContaining(block, q); found {
-					match.Snippet = snippetAround(piece, idx, len(q))
+					match.Snippet = snippetAround(piece, idx, utf8.RuneCountInString(q))
 					contentMatches = append(contentMatches, match)
 				}
 			}
@@ -120,14 +121,15 @@ func indexBlocksByID(blocks []HtmlBlock) map[int64]*HtmlBlock {
 
 // firstContaining returns the first (pre-order) markdown piece of the
 // block subtree that contains the lowercased query, with the occurrence
-// index inside that piece. Containment is case-insensitive: the piece is
+// index inside that piece, counted in runes. Containment is case-insensitive: the piece is
 // lowered once per candidate piece.
 func firstContaining(block *HtmlBlock, q string) (piece string, idx int, found bool) {
 	var walk func(b *HtmlBlock) bool
 	walk = func(b *HtmlBlock) bool {
 		lower := strings.ToLower(b.Markdown)
 		if i := strings.Index(lower, q); i >= 0 {
-			piece, idx, found = b.Markdown, i, true
+			// Lowercasing keeps the number of runes, but not of bytes.
+			piece, idx, found = b.Markdown, utf8.RuneCountInString(lower[:i]), true
 			return true
 		}
 		for i := range b.H {
@@ -152,7 +154,8 @@ const (
 )
 
 // snippetAround cuts a context window around body[idx:idx+qlen] and
-// rounds the edges to \n\n paragraph boundaries within the margin.
+// rounds the edges to \n\n paragraph boundaries within the margin. The
+// index and the length are counted in runes.
 func snippetAround(body string, idx, qlen int) string {
 	runes := []rune(body)
 	start := idx - snippetBefore
