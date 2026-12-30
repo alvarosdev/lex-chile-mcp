@@ -724,8 +724,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================================
-Module:  golang.org/x/net v0.55.0
-License: BSD-3-Clause (https://cs.opensource.google/go/x/net/+/v0.55.0:LICENSE)
+Module:  golang.org/x/net v0.62.0
+License: BSD-3-Clause (https://cs.opensource.google/go/x/net/+/v0.62.0:LICENSE)
 --------------------------------------------------------------------------------
 Copyright 2009 The Go Authors.
 
@@ -790,8 +790,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================================
-Module:  golang.org/x/sync/errgroup v0.20.0
-License: BSD-3-Clause (https://cs.opensource.google/go/x/sync/+/v0.20.0:LICENSE)
+Module:  golang.org/x/sync/errgroup v0.24.0
+License: BSD-3-Clause (https://cs.opensource.google/go/x/sync/+/v0.24.0:LICENSE)
 --------------------------------------------------------------------------------
 Copyright 2009 The Go Authors.
 
@@ -823,8 +823,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 ================================================================================
-Module:  golang.org/x/sys/cpu v0.45.0
-License: BSD-3-Clause (https://cs.opensource.google/go/x/sys/+/v0.45.0:LICENSE)
+Module:  golang.org/x/sys/cpu v0.49.0
+License: BSD-3-Clause (https://cs.opensource.google/go/x/sys/+/v0.49.0:LICENSE)
 --------------------------------------------------------------------------------
 Copyright 2009 The Go Authors.
 

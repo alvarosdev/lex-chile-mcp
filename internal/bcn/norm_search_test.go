@@ -3,6 +3,7 @@ package bcn
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/suite"
 )
@@ -147,10 +148,41 @@ func (s *NormSearchSuite) TestDeterministic() {
 	s.Equal(a, b)
 }
 
+// Regression: the occurrence was located in bytes and cut in runes, so
+// every accent before it moved the snippet, and a match near the end of a
+// long accented text read out of range and panicked.
+func (s *NormSearchSuite) TestSnippetWithAccents() {
+	accents := strings.Repeat("ñandú áéíóú ", 60)
+	filler := strings.Repeat("Texto de relleno. ", 40)
+	cases := map[string]struct{ body, query string }{
+		"match at the end":        {accents + "arriendo final", "arriendo"},
+		"match in the middle":     {accents + "arriendo. " + filler, "arriendo"},
+		"accents in the query":    {accents + "FILIACIÓN. " + filler, "filiación"},
+		"lowercase of other size": {strings.Repeat("İ ", 400) + "arriendo", "arriendo"},
+	}
+	for name, tc := range cases {
+		s.Run(name, func() {
+			norma := NormaFull{
+				Html:       []HtmlBlock{{I: 1, SectionName: "Artículo 1", Markdown: tc.body}},
+				Estructura: []EstructuraPart{{I: 1, N: "Artículo 1", T: 6}},
+			}
+			var result NormaSearchResult
+			s.NotPanics(func() { result = searchNorma(norma, tc.query) })
+			s.Require().Len(result.Matches, 1)
+			snippet := result.Matches[0].Snippet
+			s.Contains(strings.ToLower(snippet), tc.query)
+
+			before, _, _ := strings.Cut(strings.ToLower(snippet), tc.query)
+			s.LessOrEqual(len([]rune(before)), snippetBefore, "the window starts right before the match")
+		})
+	}
+}
+
 func (s *NormSearchSuite) TestSnippetParagraphRounding() {
 	// A short paragraph around the occurrence arrives whole.
 	body := "Primer párrafo.\n\nSegundo párrafo con la ocurrencia CLAVE aqui.\n\nTercer párrafo."
-	idx := strings.Index(strings.ToLower(body), "clave")
+	lower := strings.ToLower(body)
+	idx := utf8.RuneCountInString(lower[:strings.Index(lower, "clave")])
 	snip := snippetAround(body, idx, len("clave"))
 	// Short body: the window covers it all — snippet is the whole body.
 	s.Equal(body, snip)
