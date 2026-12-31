@@ -17,9 +17,9 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
+# Each job adds only the write permission it needs.
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   version:
@@ -32,64 +32,83 @@ jobs:
     steps:
       - name: Resolve version
         id: resolve
+        # Inputs and branch names reach the scripts through env, never
+        # interpolated into the shell: they could carry commands.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ inputs.version }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$INPUT_VERSION"
           else
-            VERSION="${GITHUB_HEAD_REF#release/}"
+            VERSION="${HEAD_REF#release/}"
           fi
           VERSION="${VERSION#v}"   # normalize release/v1.2.0 and release/1.2.0
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "✗ '$VERSION' is not a version such as 1.2.0" >&2
+            exit 1
+          fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Releasing ${VERSION} (tag v${VERSION})"
 
-  dist:
+  test:
     needs: version
+    uses: ./.github/workflows/ci.yml
+
+  dist:
+    needs: [version, test]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
 
       - name: Build distributions
-        run: bash scripts/build-dist.sh "${{ needs.version.outputs.version }}"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: bash scripts/build-dist.sh "$VERSION"
 
       - name: Upload dist.zip
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist.zip
           retention-days: 7
 
   docker:
-    needs: version
+    needs: [version, test]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Needed to run the arm64 runtime stage (apk add) on the amd64
       # runner. The Go compilation itself is not emulated: the builder
       # stage pins --platform=$BUILDPLATFORM and cross-compiles.
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -105,22 +124,27 @@ jobs:
           # can (known "failed to reserve cache" on the GHA cache backend
           # with multi-platform builds — it failed AFTER the image push).
           cache-from: type=gha
+
   release:
     # Only with a fully green pipeline: any failure in dist or docker
     # blocks the draft release (no release on broken builds).
     needs: [version, dist, docker]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
     steps:
       - name: Download dist.zip
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
 
       - name: Create draft release (idempotent)
         run: |
-          TAG="${{ needs.version.outputs.tag }}"
           # Idempotency: replace an existing DRAFT; never touch a published release.
           if gh release view "$TAG" >/dev/null 2>&1; then
             if gh release view "$TAG" --json isDraft --jq '.isDraft' | grep -q true; then
@@ -134,6 +158,5 @@ jobs:
           gh release create "$TAG" dist.zip \
             --draft \
             --generate-notes \
-            --title "lex-chile-mcp ${{ needs.version.outputs.version }}" \
-            --repo "${{ github.repository }}"
+            --title "lex-chile-mcp $VERSION"
           echo "✓ Draft release $TAG created — publish it manually"

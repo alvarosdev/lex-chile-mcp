@@ -93,3 +93,10 @@ El `Dockerfile` SHALL aceptar `ARG VERSION` y compilar el binario con `-ldflags 
 #### Scenario: Build sin VERSION
 - **WHEN** se ejecuta `podman build .` sin `build-arg`
 - **THEN** el binario reporta `dev`
+
+### Requirement: Puerto publicado solo en el equipo local
+El archivo compose y los ejemplos DEBEN publicar el puerto en `127.0.0.1` por defecto. El servidor DEBE advertir en el registro cuando escucha fuera del equipo sin token.
+
+#### Scenario: Arranque por defecto con compose
+- **WHEN** se ejecuta compose sin variables
+- **THEN** el puerto solo es accesible desde el mismo equipo

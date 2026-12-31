@@ -12,7 +12,7 @@ jump directly to `get_law(section_id=...)` without walking the folded TOC.
 El servidor DEBE exponer una tool `find_in_norm` que acepta `norm_id` (requerido),
 `query` (texto plano, requerido) y `version_date` opcional (formato `YYYY-MM-DD`,
 validado estrictamente como en `get_law`), y DEBE buscar coincidencias
-case-insensitive por substring sobre dos superficies de la norma identificada: los
+case-insensitive, sin distinguir tildes de vocales ni saltos de línea, por substring sobre dos superficies de la norma identificada: los
 nombres de las secciones de su estructura y el contenido Markdown de sus bloques.
 La query DEBE tratarse como texto literal: el servidor NO DEBE interpretarla como
 expresión regular ni patrón. La búsqueda DEBE ejecutarse en memoria sobre la norma

@@ -26,7 +26,7 @@ Push, PR and merge are the user's decision. Test command: `go test ./... -count=
 - [x] T4 (S9) Upstream protection - inline, own commit (concurrency)
 - [x] T5 (S10) CGR pagination - inline
 - [x] T6 (S11) HTTP server and compose - inline, own commit (security)
-- [ ] T7 (S12) Release workflow - inline, own commit (delivery)
+- [x] T7 (S12) Release workflow - inline, own commit (delivery)
 
 ## Log
 
