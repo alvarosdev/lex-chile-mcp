@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -14,7 +13,7 @@ import (
 
 // GetCgrAuditoriaArgs carries the arguments of the get_cgr_auditoria tool.
 type GetCgrAuditoriaArgs struct {
-	AuditoriaID string `json:"auditoria_id" jsonschema:"auditoria id e.g. 371/2026 or 371N26"`
+	AuditoriaID string `json:"auditoria_id" jsonschema:"auditoria id e.g. 371/2026 or 371N26; 371/2019@<key> when the error lists several audits with that number"`
 }
 
 // GetCgrAuditoriaOutput is the structured content of get_cgr_auditoria.
@@ -37,8 +36,6 @@ type GetCgrAuditoriaOutput struct {
 	Truncated     bool   `json:"truncated"`
 }
 
-var auditoriaToolIDRe = regexp.MustCompile(`^([0-9]{1,4}/[0-9]{4}|[A-Z]*[0-9]+N[0-9]{2}|[0-9]{1,6})$`)
-
 // RegisterGetCgrAuditoria registers the get_cgr_auditoria tool.
 func RegisterGetCgrAuditoria(srv *mcp.Server, client cgr.CgrClient) {
 	registerTool(srv, &mcp.Tool{
@@ -53,22 +50,6 @@ func makeGetCgrAuditoria(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrAuditori
 		if trimmed == "" {
 			return errorResult("auditoria_id is required"), GetCgrAuditoriaOutput{}, nil
 		}
-		if len(trimmed) > 40 {
-			return errorResult(fmt.Sprintf("invalid auditoria_id %q: too long (max 40)", trimmed)), GetCgrAuditoriaOutput{}, nil
-		}
-		if strings.Contains(trimmed, "..") || strings.Contains(trimmed, "//") || strings.Contains(trimmed, "%") {
-			return errorResult(fmt.Sprintf("invalid auditoria_id %q", trimmed)), GetCgrAuditoriaOutput{}, nil
-		}
-		if strings.ContainsAny(trimmed, ".?#\n\r") {
-			return errorResult(fmt.Sprintf("invalid auditoria_id %q", trimmed)), GetCgrAuditoriaOutput{}, nil
-		}
-		if strings.Contains(trimmed, "\x00") {
-			return errorResult(fmt.Sprintf("invalid auditoria_id %q", trimmed)), GetCgrAuditoriaOutput{}, nil
-		}
-		upper := strings.ToUpper(trimmed)
-		if !auditoriaToolIDRe.MatchString(trimmed) && !auditoriaToolIDRe.MatchString(upper) {
-			return errorResult(fmt.Sprintf("invalid auditoria_id %q", trimmed)), GetCgrAuditoriaOutput{}, nil
-		}
 		full, err := client.GetAuditoria(ctx, trimmed)
 		if err != nil {
 			if errors.Is(err, cgr.ErrAuditoriaNotFound) {
@@ -77,24 +58,17 @@ func makeGetCgrAuditoria(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrAuditori
 			return errorResult(fmt.Sprintf("get cgr auditoria failed: %v", err)), GetCgrAuditoriaOutput{}, nil
 		}
 		truncated := full.CharCount > 30000 || strings.Contains(full.ContenidoPDF, "[contenido truncado")
-		auditoriaID := full.DocID
-		if auditoriaID == "" {
-			auditoriaID = full.Numero
-		}
-		if auditoriaID == "" {
-			auditoriaID = trimmed
-		}
 		output := GetCgrAuditoriaOutput{
-			AuditoriaID:   auditoriaID,
+			AuditoriaID:   full.DocID,
 			Numero:        full.Numero,
 			Nombre:        full.Nombre,
 			Tipo:          full.Tipo,
 			Objetivo:      full.Objetivo,
 			Conclusiones:  full.Conclusiones,
-			Universo:      "",
-			Muestra:       "",
+			Universo:      full.Universo,
+			Muestra:       full.Muestra,
 			Destinatarios: full.Destinatarios,
-			Servicio:      "",
+			Servicio:      full.Servicio,
 			UnidadCgr:     full.UnidadCgr,
 			FechaDoc:      full.FechaDoc,
 			PDFURL:        full.PDF,
@@ -130,6 +104,9 @@ func formatAuditoria(a cgr.AuditoriaFull, truncated bool) string {
 	if a.Tipo != "" {
 		fmt.Fprintf(&b, "**Tipo:** %s\n", a.Tipo)
 	}
+	if a.Servicio != "" {
+		fmt.Fprintf(&b, "**Servicio:** %s\n", a.Servicio)
+	}
 	if a.UnidadCgr != "" {
 		fmt.Fprintf(&b, "**Unidad CGR:** %s\n", a.UnidadCgr)
 	}
@@ -143,6 +120,12 @@ func formatAuditoria(a cgr.AuditoriaFull, truncated bool) string {
 	b.WriteString("\n")
 	if a.Objetivo != "" {
 		fmt.Fprintf(&b, "\n## Objetivo\n\n%s\n", a.Objetivo)
+	}
+	if a.Universo != "" {
+		fmt.Fprintf(&b, "\n**Universo:** %s\n", a.Universo)
+	}
+	if a.Muestra != "" {
+		fmt.Fprintf(&b, "\n**Muestra:** %s\n", a.Muestra)
 	}
 	if a.Conclusiones != "" {
 		fmt.Fprintf(&b, "\n## Conclusiones\n\n%s\n", a.Conclusiones)

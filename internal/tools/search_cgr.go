@@ -24,6 +24,7 @@ type SearchCgrArgs struct {
 // Generic dictamen fields are always populated; source-specific fields are
 // populated when the source provides them (omitempty keeps other sources clean).
 type CgrSearchResultOut struct {
+	Source            string `json:"source,omitempty"`
 	DictamenID        string `json:"dictamen_id,omitempty"`
 	NDictamen         string `json:"n_dictamen,omitempty"`
 	FechaDoc          string `json:"fecha_documento,omitempty"`
@@ -60,6 +61,7 @@ type CgrSearchPaginationOut struct {
 type SearchCgrOutput struct {
 	Results    []CgrSearchResultOut   `json:"results"`
 	Pagination CgrSearchPaginationOut `json:"pagination"`
+	Skipped    int                    `json:"skipped,omitempty"`
 }
 
 // SearchCgrDictamenesOutput is kept for backward compatibility: alias to generic.
@@ -127,9 +129,10 @@ func makeSearchCgr(client cgr.CgrClient) mcp.ToolHandlerFor[SearchCgrArgs, Searc
 
 func buildSearchCgrOutput(result cgr.SearchResponse, source string) SearchCgrOutput {
 	results := make([]CgrSearchResultOut, 0, len(result.Results))
-	src := strings.ToLower(strings.TrimSpace(source))
 	for _, r := range result.Results {
+		src := resultSource(r, source)
 		out := CgrSearchResultOut{
+			Source:       src,
 			DictamenID:   r.DictamenID,
 			NDictamen:    r.NDictamen,
 			FechaDoc:     r.FechaDoc,
@@ -176,7 +179,28 @@ func buildSearchCgrOutput(result cgr.SearchResponse, source string) SearchCgrOut
 			TotalPages: result.Pagination.TotalPages,
 			HasMore:    result.Pagination.HasMore,
 		},
+		Skipped: result.Skipped,
 	}
+}
+
+// resultSource is the type of one row: a "todos" search mixes types.
+func resultSource(r cgr.DictamenSummary, searched string) string {
+	if r.Source != "" {
+		return r.Source
+	}
+	return strings.ToLower(strings.TrimSpace(searched))
+}
+
+// getterHints tells how to fetch the full document of each type.
+var getterHints = map[string]string{
+	"dictamenes":   "Use dictamen_id with get_cgr_dictamen for the full document.",
+	"instructivos": "Use dictamen_id with get_cgr_instructivo for the full document.",
+	"contable":     "Use numero with get_cgr_contable for the full document.",
+	"auditoria":    "Use numero with get_cgr_auditoria for the full document.",
+	"consolidados": "Use numero with get_cgr_consolidado for the full document.",
+	"cuentas":      "Use dictamen_id with get_cgr_cuenta for the full document.",
+	"legislacion":  "Use dictamen_id with get_cgr_legislacion for the full document.",
+	"web":          "Web pages have no get tool: cite the page URL.",
 }
 
 func formatSearchCgrResults(result cgr.SearchResponse, args SearchCgrArgs) string {
@@ -196,7 +220,9 @@ func formatSearchCgrResults(result cgr.SearchResponse, args SearchCgrArgs) strin
 		query = string(runes[:500])
 	}
 	if len(result.Results) == 0 {
-		if total == 0 {
+		if result.Skipped > 0 {
+			fmt.Fprintf(&b, "%d results of page %d for query %q could not be read (total %d).\n", result.Skipped, page, query, total)
+		} else if total == 0 {
 			fmt.Fprintf(&b, "No %s results for query %q.\n", source, query)
 		} else {
 			fmt.Fprintf(&b, "No more results for query %q (page %d beyond total %d, %d pages).\n", query, page, total, totalPages)
@@ -211,8 +237,21 @@ func formatSearchCgrResults(result cgr.SearchResponse, args SearchCgrArgs) strin
 	fmt.Fprintf(&b, "Found %d %s for query %q (page %d/%d, %d per page, total %d)%s\n\n",
 		len(result.Results), source, query, page, totalPages, pageSize, total, capWarn)
 
+	var types []string // in order of appearance
 	for i, r := range result.Results {
-		switch source {
+		src := resultSource(r, source)
+		if !slices.Contains(types, src) {
+			types = append(types, src)
+		}
+		if source == "todos" {
+			fmt.Fprintf(&b, "[%s] ", src)
+		}
+		switch src {
+		case "web":
+			fmt.Fprintf(&b, "%d. %s\n", i+1, truncate(r.Materia, 200))
+			if r.Descriptores != "" {
+				fmt.Fprintf(&b, "   Categoría: %s\n", r.Descriptores)
+			}
 		case "contable":
 			fmt.Fprintf(&b, "%d. %s — %s — %s %s — %s\n", i+1, r.DictamenID, r.FechaDoc, r.Descriptores, r.NDictamen, truncate(r.Materia, 200))
 			if r.Criterio != "" {
@@ -264,29 +303,27 @@ func formatSearchCgrResults(result cgr.SearchResponse, args SearchCgrArgs) strin
 		}
 		if r.PDFURL != "" && r.PDFURL != r.URL {
 			fmt.Fprintf(&b, "   PDF: %s\n", r.PDFURL)
-		} else if r.PDFURL != "" && source == "dictamenes" {
+		} else if r.PDFURL != "" && src == "dictamenes" {
 			fmt.Fprintf(&b, "   PDF: %s\n", r.PDFURL)
 		}
 	}
 
+	if result.Skipped > 0 {
+		fmt.Fprintf(&b, "\nWarning: %d results of this page could not be read and are not listed.\n", result.Skipped)
+	}
 	if hasMore {
 		fmt.Fprintf(&b, "\nMore results available — call search_cgr with source %q and page %d.\n", source, page+1)
 	}
-	switch source {
-	case "contable":
-		fmt.Fprintf(&b, "\nUse doc_id/numero with get_cgr_contable for the full document.\n")
-	case "auditoria":
-		fmt.Fprintf(&b, "\nUse doc_id with get_cgr_auditoria for the full document.\n")
-	case "consolidados":
-		fmt.Fprintf(&b, "\nUse numero with get_cgr_consolidado for the full document.\n")
-	case "cuentas":
-		fmt.Fprintf(&b, "\nUse doc_id with get_cgr_cuenta for the full document.\n")
-	case "legislacion":
-		fmt.Fprintf(&b, "\nUse doc_id with get_cgr_legislacion for the full document.\n")
-	case "instructivos":
-		fmt.Fprintf(&b, "\nUse dictamen_id with get_cgr_instructivo for the full document.\n")
-	default:
-		fmt.Fprintf(&b, "\nUse dictamen_id with get_cgr_dictamen for the full document.\n")
+	b.WriteString("\n")
+	for _, src := range types {
+		hint, ok := getterHints[src]
+		if !ok {
+			continue
+		}
+		if len(types) > 1 {
+			fmt.Fprintf(&b, "[%s] ", src)
+		}
+		fmt.Fprintf(&b, "%s\n", hint)
 	}
 	return b.String()
 }

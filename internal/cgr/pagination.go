@@ -4,8 +4,6 @@
 package cgr
 
 import (
-	"strings"
-
 	"github.com/alvarosdev/lex-chile-mcp/internal/outputbudget"
 )
 
@@ -91,10 +89,4 @@ func (p *Pages) Slice(doc string, i int) string {
 // Range returns the [Start,End) rune offsets of the 0-indexed part.
 func (p *Pages) Range(i int) Page {
 	return p.parts[i]
-}
-
-// TrimSpaceParagraph is a small helper for display: single-blank-line
-// separation of the sliced part.
-func (p *Pages) TrimSpaceParagraph(doc string, i int) string {
-	return strings.TrimSpace(p.Slice(doc, i))
 }

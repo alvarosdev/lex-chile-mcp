@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,13 +32,11 @@ type GetCgrContableOutput struct {
 	PDFURL            string `json:"pdf_url"`
 }
 
-var contableIDToolRe = regexp.MustCompile(`^(E[0-9]{1,6}|OFE[0-9]{10,13}|E[0-9]+N[0-9]{2})$`)
-
 // RegisterGetCgrContable registers the get_cgr_contable tool.
 func RegisterGetCgrContable(srv *mcp.Server, client cgr.CgrClient) {
 	registerTool(srv, &mcp.Tool{
 		Name:        "get_cgr_contable",
-		Description: "Get a contable oficio by its contable_id (from search results, e.g. E080961 or OFE0809612600). Returns metadata (numero, normativa_contable, tipo, parte, destinatarios, origen, fecha_documento) and the sanitized texto with char_count.",
+		Description: "Get a contable oficio by its contable_id (from search results, e.g. E080961 or OFE0809612600). Returns metadata (numero, normativa_contable, tipo, parte, destinatarios, origen, fecha_documento) and the sanitized texto with char_count and HTML/PDF URLs for citation.",
 	}, makeGetCgrContable(client))
 }
 
@@ -48,16 +45,7 @@ func makeGetCgrContable(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrContableA
 		if args.ContableID == "" {
 			return errorResult("contable_id is required"), GetCgrContableOutput{}, nil
 		}
-		id := strings.TrimSpace(strings.ToUpper(args.ContableID))
-		if len(id) > 40 {
-			return errorResult(fmt.Sprintf("invalid contable_id %q: too long", id)), GetCgrContableOutput{}, nil
-		}
-		if strings.ContainsAny(id, "/.%?#\n\r") {
-			return errorResult(fmt.Sprintf("invalid contable_id %q", id)), GetCgrContableOutput{}, nil
-		}
-		if !contableIDToolRe.MatchString(id) {
-			return errorResult(fmt.Sprintf("invalid contable_id %q", id)), GetCgrContableOutput{}, nil
-		}
+		id := args.ContableID
 		full, err := client.GetContable(ctx, id)
 		if err != nil {
 			if errors.Is(err, cgr.ErrContableNotFound) || errors.Is(err, cgr.ErrDictamenNotFound) {
@@ -76,14 +64,8 @@ func makeGetCgrContable(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrContableA
 			FechaDoc:          full.FechaDoc,
 			Texto:             full.Texto,
 			CharCount:         full.CharCount,
-			URL:               "",
-			PDFURL:            "",
-		}
-		if output.ContableID == "" {
-			output.ContableID = id
-		}
-		if output.Numero == "" {
-			output.Numero = full.Numero
+			URL:               full.URL,
+			PDFURL:            full.PDFURL,
 		}
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{
@@ -126,5 +108,8 @@ func formatContable(c cgr.ContableFull) string {
 	} else {
 		fmt.Fprintf(&b, "\n## Texto\n\n%s\n", c.Texto)
 	}
+	b.WriteString("\n---\n**Citación:**\n")
+	fmt.Fprintf(&b, "- Visualización: %s\n", c.URL)
+	fmt.Fprintf(&b, "- Descarga PDF: %s\n", c.PDFURL)
 	return b.String()
 }

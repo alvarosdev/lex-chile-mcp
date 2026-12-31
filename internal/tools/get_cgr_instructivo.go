@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,8 +30,6 @@ type GetCgrInstructivoOutput struct {
 	PDFURL        string `json:"pdf_url"`
 }
 
-var instructivoIDToolRe = regexp.MustCompile(`^[A-Z]{0,3}[0-9]{1,6}N[0-9]{2}$`)
-
 // RegisterGetCgrInstructivo registers the get_cgr_instructivo tool.
 func RegisterGetCgrInstructivo(srv *mcp.Server, client cgr.CgrClient) {
 	registerTool(srv, &mcp.Tool{
@@ -46,16 +43,7 @@ func makeGetCgrInstructivo(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrInstru
 		if args.InstructivoID == "" {
 			return errorResult("instructivo_id is required"), GetCgrInstructivoOutput{}, nil
 		}
-		id := strings.TrimSpace(strings.ToUpper(args.InstructivoID))
-		if len(id) > 40 {
-			return errorResult(fmt.Sprintf("invalid instructivo_id %q: too long", id)), GetCgrInstructivoOutput{}, nil
-		}
-		if strings.ContainsAny(id, "/.%?#\n\r") {
-			return errorResult(fmt.Sprintf("invalid instructivo_id %q", id)), GetCgrInstructivoOutput{}, nil
-		}
-		if !instructivoIDToolRe.MatchString(id) {
-			return errorResult(fmt.Sprintf("invalid instructivo_id %q", id)), GetCgrInstructivoOutput{}, nil
-		}
+		id := args.InstructivoID
 		full, err := client.GetInstructivo(ctx, id)
 		if err != nil {
 			if errors.Is(err, cgr.ErrInstructivoNotFound) || errors.Is(err, cgr.ErrDictamenNotFound) {
@@ -74,9 +62,6 @@ func makeGetCgrInstructivo(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrInstru
 			CharCount:     full.CharCount,
 			URL:           full.URL,
 			PDFURL:        full.PDFURL,
-		}
-		if output.InstructivoID == "" {
-			output.InstructivoID = id
 		}
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{

@@ -31,17 +31,17 @@ var spacesToNormalize = []rune{nbspRune, enspRune, emspRune}
 // zeroWidthChars lists invisible runes that are dropped entirely.
 var zeroWidthChars = []rune{zeroWidthSpaceRune, bomRune}
 
-// resumenTagRe matches the XML wrapper that sometimes surrounds resumen-like
-// fields — kept for parity with bcn, though CGR documento_completo is plain.
-var resumenTagRe = regexp.MustCompile(`(?i)</?resumen[^>]*>`)
+// Marks left in place of block tags until the runs are merged. Private-use
+// runes: CGR text does not contain them.
+const (
+	lineMark      = '\ue000'
+	blockMark     = '\ue001'
+	paragraphMark = '\ue002'
+)
 
-// tagRe strips any HTML/XML tag (e.g. <font>, <td>, <ul><li>).
-var tagRe = regexp.MustCompile(`<[^>]+>`)
+// breaksRe matches a run of marks with the whitespace around it.
+var breaksRe = regexp.MustCompile("[\\s\u00a0]*[\ue000-\ue002][\\s\u00a0\ue000-\ue002]*")
 
-// xmlHeaderRe strips the XML prolog that prefixes auditoria contenido_pdf
-// (e.g. <?xml version="1.0" encoding="UTF-8"?>).
-var xmlHeaderRe = regexp.MustCompile(`(?i)<\?xml[^>]*\?>`)
-
-// pdfMetaRe strips the pdf:PDFVersion meta tag that appears in auditoria
-// contenido_pdf headers (e.g. <meta name="pdf:PDFVersion" content="1.4"/>).
-var pdfMetaRe = regexp.MustCompile(`(?i)<meta[^>]*pdf:[^>]*>`)
+// tagRe matches the XML prolog and HTML tags by name. Other text between
+// angle brackets ("< 5 UTM y plazo >") is content.
+var tagRe = regexp.MustCompile(`(?i)<[/?!]?(xml|html|head|body|title|meta|link|a|abbr|address|area|article|b|base|big|blockquote|br|caption|center|cite|code|col|colgroup|dd|del|div|dl|dt|em|figure|font|footer|form|h[1-6]|header|hr|i|img|input|ins|label|li|map|nav|ol|p|pre|resumen|s|section|small|span|strike|strong|style|sub|sup|table|tbody|td|tfoot|th|thead|tr|tt|u|ul|var|[a-z]+:[a-z]+)(?:\s[^<>]*)?[/?]?>`)

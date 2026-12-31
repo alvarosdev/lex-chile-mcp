@@ -13,12 +13,18 @@ type SearchParams struct {
 type SearchResponse struct {
 	Results    []DictamenSummary `json:"results"`
 	Pagination Pagination        `json:"pagination"`
+	// Skipped counts the hits of this page that could not be read.
+	Skipped int `json:"skipped,omitempty"`
 }
 
 // DictamenSummary is the lightweight projection of a dictamen — the fields
 // that answer "what is this dictamen about", without the full document.
 // Mirrors the minimal + carácter decision from design.
+//
+// It is also the row of every search. Source is the type of the document and
+// DictamenID the identifier that its getter accepts (empty for web pages).
 type DictamenSummary struct {
+	Source       string `json:"source,omitempty"`
 	DictamenID   string `json:"dictamen_id"`
 	NDictamen    string `json:"n_dictamen"`
 	NumericID    string `json:"numeric_doc_id"`
@@ -77,6 +83,8 @@ type ContableSummary struct {
 	Destinatarios     string `json:"destinatarios"`
 	FechaDoc          string `json:"fecha_documento"`
 	Origen            string `json:"origen"`
+	URL               string `json:"url"`
+	PDFURL            string `json:"pdf_url"`
 }
 
 // ContableFull is the full content of a contable oficio.
@@ -102,6 +110,9 @@ type AuditoriaSummary struct {
 type AuditoriaFull struct {
 	AuditoriaSummary `json:",inline"`
 	Conclusiones     string `json:"conclusiones"`
+	Universo         string `json:"universo"`
+	Muestra          string `json:"muestra"`
+	Servicio         string `json:"servicio"`
 	Destinatarios    string `json:"destinatarios"`
 	ContenidoPDF     string `json:"contenido_pdf"`
 	CharCount        int    `json:"char_count"`
@@ -115,6 +126,7 @@ type ConsolidadoSummary struct {
 	Tipo      string `json:"tipo"`
 	FechaDoc  string `json:"fecha_documento"`
 	UnidadCgr string `json:"unidad_cgr"`
+	Sector    string `json:"sector"`
 	PDFWeb    string `json:"documento_cic_pdf_web"`
 }
 
@@ -132,6 +144,7 @@ type CuentaSummary struct {
 	NumeroExpediente string `json:"numero_expediente"`
 	Texto            string `json:"texto"`
 	FechaSentencia   string `json:"fecha_sentencia"`
+	FechaExpediente  string `json:"fecha_expediente"`
 	FechaDoc         string `json:"fecha_documento"`
 	PDF              string `json:"pdf"`
 	PDF2             string `json:"pdf2"`
@@ -152,6 +165,12 @@ type LegislacionSummary struct {
 	Materias  string `json:"materias"`
 	Caracter  string `json:"caracter"`
 	FechaDoc  string `json:"fecha_documento"`
+
+	FechaPromulgacion string `json:"fecha_promulgacion"`
+	FechaPublicacion  string `json:"fecha_publicacion"`
+	DLAsociada        string `json:"dl_asociada"`
+	URL               string `json:"url"`
+	PDFURL            string `json:"pdf_url"`
 }
 
 // LegislacionFull is the full content of a legislacion entry.
@@ -187,23 +206,6 @@ type CountBucket struct {
 // Wire types for Elasticsearch responses — internal, not exposed in
 // structuredContent. They decode the ES envelope and are projected to the
 // public types above.
-
-type cgrSearchResponse struct {
-	Hits struct {
-		Total struct {
-			Value    int    `json:"value"`
-			Relation string `json:"relation"`
-		} `json:"total"`
-		Hits []cgrHit `json:"hits"`
-	} `json:"hits"`
-}
-
-type cgrHit struct {
-	ID     string    `json:"_id"`
-	Index  string    `json:"_index"`
-	Score  float64   `json:"_score"`
-	Source cgrSource `json:"_source"`
-}
 
 type cgrSource struct {
 	DocID          string `json:"doc_id"`
@@ -243,23 +245,6 @@ type cgrHitEnvelope[T any] struct {
 
 // Wire types per source.
 
-type cgrInstructivoSource struct {
-	DocID          string `json:"doc_id"`
-	NDictamen      string `json:"n_dictamen"`
-	NumericDocID   string `json:"numeric_doc_id"`
-	FechaDocumento string `json:"fecha_documento"`
-	Carater        string `json:"carácter"`
-	Materia        string `json:"materia"`
-	Descriptores   string `json:"descriptores"`
-	Criterio       string `json:"criterio"`
-	Origen         string `json:"origen_"`
-	Destinatarios  string `json:"destinatarios"`
-	Abogados       string `json:"abogados"`
-	FuentesLegales string `json:"fuentes_legales"`
-	Documento      string `json:"documento_completo"`
-	OldURL         string `json:"old_url"`
-}
-
 type cgrContableSource struct {
 	DocID             string `json:"doc_id"`
 	Numero            string `json:"número"`
@@ -285,6 +270,9 @@ type cgrAuditoriaSource struct {
 	Tipo           string `json:"tipo"`
 	Objetivo       string `json:"objetivo"`
 	Conclusiones   string `json:"conclusiones"`
+	Universo       string `json:"universo"`
+	Muestra        string `json:"muestra"`
+	Servicio       string `json:"servicio_"`
 	ContenidoPDF   string `json:"contenido_pdf"`
 	PDF            string `json:"pdf"`
 	Destinatarios  string `json:"destinatarios"`
@@ -302,6 +290,7 @@ type cgrConsolidadoSource struct {
 	TipoAlt           string `json:"cra_tipo"`
 	FechaDocumento    string `json:"fecha_documento"`
 	UnidadCgr         string `json:"unidad_cgr"`
+	Sector            string `json:"sector"`
 	ContenidoExtraido string `json:"contenido_extraido"`
 	PDFWeb            string `json:"documento_cic_pdf_web"`
 	OldURL            string `json:"old_url"`
@@ -314,6 +303,7 @@ type cgrCuentaSource struct {
 	NumeroExpediente string `json:"numero_expediente"`
 	Texto            string `json:"texto"`
 	FechaSentencia   string `json:"fecha_sentencia"`
+	FechaExpediente  string `json:"fecha_expediente"`
 	FechaDocumento   string `json:"fecha_documento"`
 	PDF              string `json:"pdf"`
 	PDF2             string `json:"pdf2"`
@@ -330,9 +320,20 @@ type cgrLegislacionSource struct {
 	Materias       string `json:"materias"`
 	Caracter       string `json:"caracter"`
 	FechaDocumento string `json:"fecha_documento"`
+	FechaPromulg   string `json:"fecha_promulgación"`
+	FechaPublic    string `json:"fecha_publicación"`
+	DLAsociada     string `json:"dl_asociada"`
 	Texto          string `json:"texto_"`
 	TextoRaw       string `json:"texto__raw"`
 	OldURL         string `json:"old_url"`
+}
+
+// cgrWebSource is a page of the CGR site. Its url field points to an internal
+// host, so it is not decoded: the _id of the hit is the public address.
+type cgrWebSource struct {
+	Title     string `json:"title"`
+	Texto     string `json:"texto"`
+	Categoria string `json:"categoria"`
 }
 
 type cgrCountResponse struct {
