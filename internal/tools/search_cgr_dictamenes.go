@@ -80,20 +80,3 @@ func makeSearchCgrDictamenes(client cgr.CgrClient) mcp.ToolHandlerFor[SearchCgrD
 		}, output, nil
 	}
 }
-
-// buildCgrSearchOutput is kept for backward compat; delegates to generic builder.
-func buildCgrSearchOutput(result cgr.SearchResponse) SearchCgrDictamenesOutput {
-	return buildSearchCgrOutput(result, "dictamenes")
-}
-
-// formatCgrSearchResults is kept for backward compat; delegates to generic formatter.
-func formatCgrSearchResults(result cgr.SearchResponse, args SearchCgrDictamenesArgs) string {
-	genericArgs := SearchCgrArgs{
-		Query:       args.Query,
-		ExactSearch: args.ExactSearch,
-		Order:       args.Order,
-		Page:        args.Page,
-		Source:      "dictamenes",
-	}
-	return formatSearchCgrResults(result, genericArgs)
-}

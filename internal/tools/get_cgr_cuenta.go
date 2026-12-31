@@ -55,7 +55,7 @@ func makeGetCgrCuenta(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrCuentaArgs,
 			NumeroExpediente: full.NumeroExpediente,
 			Texto:            full.Texto,
 			FechaSentencia:   full.FechaSentencia,
-			FechaExpediente:  full.FechaDoc,
+			FechaExpediente:  full.FechaExpediente,
 			PDFURL:           full.PDF,
 			PDFURL2:          full.PDF2,
 			CharCount:        full.CharCount,
@@ -81,6 +81,9 @@ func formatCuenta(c cgr.CuentaFull) string {
 	b.WriteString("\n\n")
 	if c.FechaSentencia != "" {
 		fmt.Fprintf(&b, "**Fecha sentencia:** %s\n", c.FechaSentencia)
+	}
+	if c.FechaExpediente != "" {
+		fmt.Fprintf(&b, "**Fecha expediente:** %s\n", c.FechaExpediente)
 	}
 	if c.FechaDoc != "" {
 		fmt.Fprintf(&b, "**Fecha documento:** %s\n", c.FechaDoc)

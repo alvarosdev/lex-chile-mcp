@@ -79,7 +79,7 @@ Las fuentes disponibles vía `source` en `search_cgr`:
 | `instructivos` | Instructivos generales | `IN23N26`, `E462387N24` |
 | `contable` | Oficios contables (NICSP, donaciones, EEFF) | `E080961`, `OFE0809612600` |
 | `auditoria` | Informes finales de fiscalización | `371/2026`, `371N26` |
-| `legislacion` | Toma de razón (AFECTO) | `RZA005691400`, `FRA000012000` |
+| `legislacion` | Toma de razón (AFECTO) | `RZA005691400`, `LEN152676316` |
 | `cuentas` | Sentencias del Juzgado de Cuentas | `2982331` (numérico) |
 | `consolidados` | Consolidados CIC | `CIC21/2026` |
 | `web` | Contexto web (no es jurisprudencia) | — |
@@ -96,6 +96,10 @@ Búsqueda general multi-fuente en Contraloría.
 | `exact_search` | bool | No | Coincidencia exacta (por defecto `false`). |
 | `order` | string | No | `date` (más nuevos), `dateasc` (más antiguos), `score` (relevancia). |
 | `page` | int | No | Página `1..500`, 20 resultados por página. |
+
+Cada resultado indica su tipo en `source`, así que con `source="todos"` puede elegir la ficha que corresponde. Las páginas `web` no tienen ficha: cite su URL. Si algún resultado de la página no se pudo leer, la respuesta informa cuántos (`skipped`).
+
+Las fichas `get_cgr_*` devuelven solo el documento cuyo identificador coincide con el pedido; nunca otro que lo mencione.
 
 Sugerencia: con más de 500 resultados, use `order="score"` en lugar de paginar por fecha.
 
@@ -122,7 +126,7 @@ Ficha de un instructivo general: materia, descriptores, carácter y `documento_c
 
 ### get_cgr_contable
 
-Ficha de un oficio contable: número, normativa contable, tipo, parte, destinatarios, origen, fecha y texto saneado.
+Ficha de un oficio contable: número, normativa contable, tipo, parte, destinatarios, origen, fecha, texto saneado y enlaces HTML/PDF.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
@@ -134,7 +138,7 @@ Ficha de un informe final de auditoría: número, nombre, tipo, objetivo, conclu
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
-| `auditoria_id` | string | Sí | Por ejemplo `371/2026` o `371N26`. |
+| `auditoria_id` | string | Sí | Por ejemplo `371/2026` o `371N26`. Distintas auditorías pueden compartir número: en ese caso la respuesta lista las opciones (`371/2019@<clave>`) y debe repetir la llamada con una de ellas. |
 
 ### get_cgr_consolidado
 
@@ -146,7 +150,7 @@ Ficha de un consolidado CIC: número, nombre, tipo, reseña, fecha, unidad CGR, 
 
 ### get_cgr_cuenta
 
-Ficha de una sentencia del Juzgado de Cuentas: número de sentencia y de expediente, texto saneado, fechas y enlaces PDF.
+Ficha de una sentencia del Juzgado de Cuentas: número de sentencia y de expediente, texto saneado, fechas de sentencia y expediente, y enlaces PDF.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
@@ -154,11 +158,11 @@ Ficha de una sentencia del Juzgado de Cuentas: número de sentencia y de expedie
 
 ### get_cgr_legislacion
 
-Ficha de un registro de legislación (toma de razón): tipo, número, organismo, materias, texto saneado, fecha y carácter.
+Ficha de un registro de legislación (toma de razón): tipo, número, organismo, materias, texto saneado, carácter, normas asociadas, fechas (documento, promulgación y publicación) y enlaces HTML/PDF.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
-| `legislacion_id` | string | Sí | Por ejemplo `RZA005691400` o `FRA000012000`. |
+| `legislacion_id` | string | Sí | Por ejemplo `RZA005691400` o `LEN152676316`. |
 
 ### count_cgr_jurisprudencia
 

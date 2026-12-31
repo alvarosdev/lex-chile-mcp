@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -32,8 +31,6 @@ type GetCgrConsolidadoOutput struct {
 	CharCount         int    `json:"char_count"`
 }
 
-var consolidadoToolIDRe = regexp.MustCompile(`^CIC[0-9]{1,4}/[0-9]{4}$`)
-
 // RegisterGetCgrConsolidado registers the get_cgr_consolidado tool.
 func RegisterGetCgrConsolidado(srv *mcp.Server, client cgr.CgrClient) {
 	registerTool(srv, &mcp.Tool{
@@ -47,25 +44,6 @@ func makeGetCgrConsolidado(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrConsol
 		trimmed := strings.TrimSpace(args.ConsolidadoID)
 		if trimmed == "" {
 			return errorResult("consolidado_id is required"), GetCgrConsolidadoOutput{}, nil
-		}
-		trimmed = strings.ToUpper(trimmed)
-		if len(trimmed) > 20 {
-			return errorResult(fmt.Sprintf("invalid consolidado_id %q: too long (max 20)", trimmed)), GetCgrConsolidadoOutput{}, nil
-		}
-		if strings.ContainsAny(trimmed, ".%?#\n\r\x00") {
-			return errorResult(fmt.Sprintf("invalid consolidado_id %q", trimmed)), GetCgrConsolidadoOutput{}, nil
-		}
-		if strings.Contains(trimmed, "..") || strings.Contains(trimmed, "//") || strings.Contains(trimmed, "%") {
-			return errorResult(fmt.Sprintf("invalid consolidado_id %q", trimmed)), GetCgrConsolidadoOutput{}, nil
-		}
-		// Reject control chars
-		for _, r := range trimmed {
-			if r < 0x20 && r != '\t' && r != '\n' {
-				return errorResult(fmt.Sprintf("invalid consolidado_id %q", trimmed)), GetCgrConsolidadoOutput{}, nil
-			}
-		}
-		if !consolidadoToolIDRe.MatchString(trimmed) {
-			return errorResult(fmt.Sprintf("invalid consolidado_id %q", trimmed)), GetCgrConsolidadoOutput{}, nil
 		}
 		full, err := client.GetConsolidado(ctx, trimmed)
 		if err != nil {
@@ -87,7 +65,7 @@ func makeGetCgrConsolidado(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrConsol
 			ContenidoExtraido: full.ContenidoExtraido,
 			FechaDoc:          full.FechaDoc,
 			UnidadCgr:         full.UnidadCgr,
-			Sector:            "",
+			Sector:            full.Sector,
 			PDFURL:            full.PDFWeb,
 			CharCount:         full.CharCount,
 		}
@@ -115,6 +93,9 @@ func formatConsolidado(c cgr.ConsolidadoFull) string {
 	}
 	if c.Tipo != "" {
 		fmt.Fprintf(&b, "**Tipo:** %s\n", c.Tipo)
+	}
+	if c.Sector != "" {
+		fmt.Fprintf(&b, "**Sector:** %s\n", c.Sector)
 	}
 	if c.UnidadCgr != "" {
 		fmt.Fprintf(&b, "**Unidad CGR:** %s\n", c.UnidadCgr)
