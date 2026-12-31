@@ -49,6 +49,8 @@ resources:
     url: https://www.contraloria.cl
     path: /apibusca/search
     method: POST
+    # Shared with cgr_count: one request to contraloria.cl every 3 seconds.
+    min_interval: 3s
     timeout: 12s
     retry:
       attempts: 3
@@ -62,6 +64,7 @@ resources:
     url: https://www.contraloria.cl
     path: /apibusca/count/todos
     method: POST
+    min_interval: 3s
     timeout: 10s
     retry:
       attempts: 2

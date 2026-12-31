@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/alvarosdev/lex-chile-mcp/internal/upstream"
 )
 
 // AmbiguousIDError means that several documents share the requested
@@ -64,27 +66,22 @@ type document[S, F any] struct {
 }
 
 // getDocument validates the id, then serves it from the cache or the API.
-func getDocument[S, F any](ctx context.Context, c *Client, d document[S, F], cache *lruCache[F], rawID string) (F, error) {
+func getDocument[S, F any](ctx context.Context, c *Client, d document[S, F], cache *upstream.Cache[F], rawID string) (F, error) {
 	var zero F
 	id, err := d.rule.parse(rawID)
 	if err != nil {
 		return zero, err
 	}
-	if v, ok := cache.get(id); ok {
+	if v, ok := cache.Get(id); ok {
 		return v, nil
 	}
-	v, err, _ := c.flights.Do("get:"+d.source+":"+id, func() (any, error) {
+	return upstream.Share(ctx, &c.flights, "get:"+d.source+":"+id, operationLimit, func(ctx context.Context) (F, error) {
 		full, err := fetchDocument(ctx, c, d, id)
-		if err != nil {
-			return nil, err
+		if err == nil {
+			cache.Put(id, full)
 		}
-		cache.put(id, full)
-		return full, nil
+		return full, err
 	})
-	if err != nil {
-		return zero, err
-	}
-	return v.(F), nil
 }
 
 func fetchDocument[S, F any](ctx context.Context, c *Client, d document[S, F], id string) (F, error) {
@@ -341,10 +338,6 @@ var auditoriaDocument = document[cgrAuditoriaSource, AuditoriaFull]{
 		s := h.Source
 		numero := firstNonEmpty(s.Numero, s.NumeroAlt)
 		contenido := SanitizeTexto(s.ContenidoPDF)
-		total := len([]rune(contenido))
-		if total > 30000 {
-			contenido = string([]rune(contenido)[:30000]) + "\n\n[contenido truncado, ver PDF oficial]"
-		}
 		return AuditoriaFull{
 			AuditoriaSummary: AuditoriaSummary{
 				DocID:     firstNonEmpty(numero, h.ID, s.DocID),
@@ -362,7 +355,7 @@ var auditoriaDocument = document[cgrAuditoriaSource, AuditoriaFull]{
 			Servicio:      SanitizeLinea(s.Servicio),
 			Destinatarios: SanitizeTexto(s.Destinatarios),
 			ContenidoPDF:  contenido,
-			CharCount:     total,
+			CharCount:     len([]rune(contenido)),
 		}
 	},
 }

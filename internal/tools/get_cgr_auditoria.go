@@ -14,6 +14,7 @@ import (
 // GetCgrAuditoriaArgs carries the arguments of the get_cgr_auditoria tool.
 type GetCgrAuditoriaArgs struct {
 	AuditoriaID string `json:"auditoria_id" jsonschema:"auditoria id e.g. 371/2026 or 371N26; 371/2019@<key> when the error lists several audits with that number"`
+	Part        int    `json:"part,omitempty" jsonschema:"document part to read, starting at 1 (default 1); continue with part=2 when part 1 signals more parts"`
 }
 
 // GetCgrAuditoriaOutput is the structured content of get_cgr_auditoria.
@@ -34,13 +35,14 @@ type GetCgrAuditoriaOutput struct {
 	Contenido     string `json:"contenido"`
 	CharCount     int    `json:"char_count"`
 	Truncated     bool   `json:"truncated"`
+	DocumentPart
 }
 
 // RegisterGetCgrAuditoria registers the get_cgr_auditoria tool.
 func RegisterGetCgrAuditoria(srv *mcp.Server, client cgr.CgrClient) {
 	registerTool(srv, &mcp.Tool{
 		Name:        "get_cgr_auditoria",
-		Description: "Get a Contraloría auditoría informe by its auditoria_id (e.g. 371/2026 or 371N26). Returns metadata (número, nombre, tipo, objetivo, conclusiones, universo, muestra, destinatarios, servicio, unidad_cgr, fecha_documento) and sanitized contenido_pdf with char_count, truncated flag and PDF URL.",
+		Description: "Get a Contraloría auditoría informe by its auditoria_id (e.g. 371/2026 or 371N26). Returns metadata (número, nombre, tipo, objetivo, conclusiones, universo, muestra, destinatarios, servicio, unidad_cgr, fecha_documento) and sanitized contenido_pdf with char_count, truncated flag (more parts remain) and PDF URL. Long documents arrive in parts: follow the range signal with part=2, part=3…",
 	}, makeGetCgrAuditoria(client))
 }
 
@@ -50,6 +52,10 @@ func makeGetCgrAuditoria(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrAuditori
 		if trimmed == "" {
 			return errorResult("auditoria_id is required"), GetCgrAuditoriaOutput{}, nil
 		}
+		part, err := checkPart(args.Part)
+		if err != nil {
+			return errorResult(err.Error()), GetCgrAuditoriaOutput{}, nil
+		}
 		full, err := client.GetAuditoria(ctx, trimmed)
 		if err != nil {
 			if errors.Is(err, cgr.ErrAuditoriaNotFound) {
@@ -57,8 +63,12 @@ func makeGetCgrAuditoria(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrAuditori
 			}
 			return errorResult(fmt.Sprintf("get cgr auditoria failed: %v", err)), GetCgrAuditoriaOutput{}, nil
 		}
-		truncated := full.CharCount > 30000 || strings.Contains(full.ContenidoPDF, "[contenido truncado")
+		view, err := viewPart(full.ContenidoPDF, part)
+		if err != nil {
+			return errorResult(err.Error()), GetCgrAuditoriaOutput{}, nil
+		}
 		output := GetCgrAuditoriaOutput{
+			DocumentPart:  view.DocumentPart,
 			AuditoriaID:   full.DocID,
 			Numero:        full.Numero,
 			Nombre:        full.Nombre,
@@ -72,19 +82,23 @@ func makeGetCgrAuditoria(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrAuditori
 			UnidadCgr:     full.UnidadCgr,
 			FechaDoc:      full.FechaDoc,
 			PDFURL:        full.PDF,
-			Contenido:     full.ContenidoPDF,
+			Contenido:     view.text,
 			CharCount:     full.CharCount,
-			Truncated:     truncated,
+			Truncated:     view.Part < view.TotalParts,
+		}
+		text := formatAuditoria(full, view)
+		if part > 1 {
+			text = view.continuation("Auditoría "+full.DocID, "Contenido")
 		}
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{
-				&mcp.TextContent{Text: formatAuditoria(full, truncated)},
+				&mcp.TextContent{Text: text},
 			},
 		}, output, nil
 	}
 }
 
-func formatAuditoria(a cgr.AuditoriaFull, truncated bool) string {
+func formatAuditoria(a cgr.AuditoriaFull, view documentView) string {
 	var b strings.Builder
 	id := a.DocID
 	if id == "" {
@@ -113,11 +127,7 @@ func formatAuditoria(a cgr.AuditoriaFull, truncated bool) string {
 	if a.FechaDoc != "" {
 		fmt.Fprintf(&b, "**Fecha:** %s\n", a.FechaDoc)
 	}
-	fmt.Fprintf(&b, "**Tamaño:** %s chars", humanCount(a.CharCount))
-	if truncated {
-		b.WriteString(" (truncado)")
-	}
-	b.WriteString("\n")
+	fmt.Fprintf(&b, "**Tamaño:** %s chars\n", humanCount(a.CharCount))
 	if a.Objetivo != "" {
 		fmt.Fprintf(&b, "\n## Objetivo\n\n%s\n", a.Objetivo)
 	}
@@ -133,11 +143,7 @@ func formatAuditoria(a cgr.AuditoriaFull, truncated bool) string {
 	if a.Destinatarios != "" {
 		fmt.Fprintf(&b, "\n**Destinatarios:** %s\n", a.Destinatarios)
 	}
-	if a.ContenidoPDF == "" {
-		b.WriteString("\n*Contenido sin texto extraído*\n")
-	} else {
-		fmt.Fprintf(&b, "\n## Contenido\n\n%s\n", a.ContenidoPDF)
-	}
+	b.WriteString(view.section("Contenido", "Contenido sin texto extraído"))
 	if a.PDF != "" {
 		b.WriteString("\n---\n**PDF:**\n")
 		fmt.Fprintf(&b, "- Descarga PDF: %s\n", a.PDF)

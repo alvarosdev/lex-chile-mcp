@@ -361,7 +361,7 @@ func (s *LawClientSuite) TestGetNormaReplacesCacheOnNewETag() {
 	_, err = client.GetNorma(context.Background(), NormaQuery{NormID: 1195666})
 	s.Require().NoError(err)
 	s.Equal(int32(2), calls.Load())
-	entry, ok := client.normas.get(normaCacheKey(NormaQuery{NormID: 1195666}))
+	entry, ok := client.normas.Get(normaCacheKey(NormaQuery{NormID: 1195666}))
 	s.Require().True(ok)
 	s.Equal(`W/"new"`, entry.etag)
 }

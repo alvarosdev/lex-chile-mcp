@@ -23,8 +23,8 @@ Push, PR and merge are the user's decision. Test command: `go test ./... -count=
 - [x] T1 (S1, S3, S8) CGR identity, typed hits, links, fields; single fetch path - inline
 - [x] T2 (S2) CGR sanitizer - inline
 - [x] T3 (S4, S5, S6, S7, S8) BCN correctness - inline
-- [ ] T4 (S9) Upstream protection - inline, own commit (concurrency)
-- [ ] T5 (S10) CGR pagination - inline
+- [x] T4 (S9) Upstream protection - inline, own commit (concurrency)
+- [x] T5 (S10) CGR pagination - inline
 - [ ] T6 (S11) HTTP server and compose - inline, own commit (security)
 - [ ] T7 (S12) Release workflow - inline, own commit (delivery)
 
@@ -33,3 +33,5 @@ Push, PR and merge are the user's decision. Test command: `go test ./... -count=
 - L1. "Necesito que investigues que mejoras puedes aplicar en este repo." / "Podemos aplicar todas esas mejoras?"
 - L2. Live checks (2026-12-30): real CGR `_id` is a hash for auditoria and contable and `36` for `CIC21/2026`; `371N26` returns 0 hits; web `_id` is the page URL; `/buscadorpdf/dictamenes/IN23N26/pdf` returns `error`; BCN answers 200 with an empty body for a date before publication.
 - L3. T1/T2 live: `371N26` returns 371/2026; two different audits are numbered 371/2019 (selector `371/2019@<_id>`); search returns `LEN`, `DFN`, `UMN` legislation ids that the getter rejected.
+- L4. T4 review (review-9bc54cb80a07cb1d) found that the first T4 commit did not wire the clients (the edit script had not run). Fixed: package commit 405316f approved, wiring in its own commit, with the review advisories (halfway answers, own time limit, panics) solved.
+- L5. Review of a7aa52d (review-d6b9fee8ca46958a) approved. Its advisory on attempt timeouts was a real bug (resty drops its timeout when the context has a deadline): fixed with tests. Kept as is: a summary not confirmed in 10 minutes fails when BCN is down (stale validity must not be cited), and abandoned work keeps its turn, bounded by 50 s.

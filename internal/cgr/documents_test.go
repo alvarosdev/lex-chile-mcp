@@ -10,9 +10,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/alvarosdev/lex-chile-mcp/internal/config"
+	"github.com/alvarosdev/lex-chile-mcp/internal/upstream"
 )
 
 // The hits below keep the shape of real responses (2026-12-30): the _id of
@@ -196,4 +202,104 @@ func TestSearchTodos_DescribesEachHitByItsType(t *testing.T) {
 	require.Equal(t, "Convenios Biobío", res.Results[0].Materia)
 	require.Empty(t, res.Results[0].FechaDoc, "the crawl time is not a document date")
 	require.Less(t, len(res.Results[6].Materia), 600, "a row is not the whole judgment")
+}
+
+func TestEmbeddedContract_PacesContraloria(t *testing.T) {
+	resources, err := config.LoadEmbedded()
+	require.NoError(t, err)
+	client := NewClient(resources, slog.New(slog.DiscardHandler))
+	search, count := client.clients[resourceCgrSearch].RateLimiter(), client.clients[resourceCgrCount].RateLimiter()
+	require.NotNil(t, search)
+	require.Same(t, search, count, "both resources are the same service")
+}
+
+func TestPolicy_LeavesTimeToRetryAnAttemptThatHangs(t *testing.T) {
+	for _, source := range allowedSources {
+		attempt, retry := policyForSource(source)
+		require.Less(t, 2*attempt+time.Duration(retry.MaxBackoff), operationLimit, source)
+	}
+}
+
+func TestClient_SpacesSearchesAndCountsTogether(t *testing.T) {
+	const interval = 100 * time.Millisecond
+	var mu sync.Mutex
+	var times []time.Time
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		times = append(times, time.Now())
+		mu.Unlock()
+		_, _ = io.WriteString(w, envelope(1, auditoria371))
+	}))
+	defer server.Close()
+	resources := (&CgrClientSuite{}).testResources(server.URL)
+	for name, res := range resources.Resources {
+		res.MinInterval = config.Duration(interval)
+		resources.Resources[name] = res
+	}
+	client := NewClient(resources, slog.New(slog.DiscardHandler))
+
+	var wg sync.WaitGroup
+	wg.Go(func() { _, _ = client.CountJurisprudencia(context.Background(), "q", false) })
+	wg.Go(func() { _, _ = client.Search(context.Background(), SearchParams{Query: "q", Source: "auditoria"}) })
+	wg.Go(func() { _, _ = client.GetAuditoria(context.Background(), "371/2026") })
+	wg.Wait()
+	require.Len(t, times, 3)
+	require.GreaterOrEqual(t, times[2].Sub(times[0]), 2*interval-20*time.Millisecond)
+}
+
+func TestClient_CancelingOneCallerDoesNotFailTheOther(t *testing.T) {
+	arrived, release := make(chan struct{}, 1), make(chan struct{})
+	client := serveHits(t, func(cgrSearchRequest) string {
+		arrived <- struct{}{}
+		<-release
+		return envelope(1, auditoria371)
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() {
+		_, err := client.GetAuditoria(ctx, "371/2026")
+		first <- err
+	}()
+	<-arrived
+	second := make(chan error, 1)
+	go func() {
+		_, err := client.GetAuditoria(context.Background(), "371/2026")
+		second <- err
+	}()
+	time.Sleep(20 * time.Millisecond) // let the second caller join
+	cancel()
+	require.ErrorIs(t, <-first, context.Canceled)
+	close(release)
+	require.NoError(t, <-second)
+}
+
+func TestPost_AttemptThatHangsIsRetried(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	client := serveHits(t, func(cgrSearchRequest) string {
+		if calls.Add(1) == 1 {
+			<-release
+		}
+		return envelope(0)
+	})
+	t.Cleanup(func() { close(release) }) // runs before the server closes
+	ctx, cancel := upstream.WithLimit(context.Background(), 5*time.Second)
+	defer cancel()
+	retry := config.Retry{Attempts: 1, Backoff: config.Duration(time.Millisecond), MaxBackoff: config.Duration(time.Millisecond)}
+	start := time.Now()
+	_, err := client.post(ctx, resourceCgrSearch, "/x", cgrSearchRequest{}, 100*time.Millisecond, retry, 1000)
+	require.NoError(t, err)
+	require.Equal(t, int32(2), calls.Load())
+	require.Less(t, time.Since(start), 3*time.Second)
+}
+
+func TestPost_FullQueueAsksToRetryLater(t *testing.T) {
+	client := serveHits(t, func(cgrSearchRequest) string { return envelope(0) })
+	client.clients[resourceCgrSearch].SetRateLimiter(upstream.NewPacer(time.Hour))
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err := client.Search(ctx, SearchParams{Query: "a"})
+	require.NoError(t, err)
+	_, err = client.post(ctx, resourceCgrSearch, "/x", cgrSearchRequest{}, time.Second, config.Retry{}, 1000)
+	require.ErrorIs(t, err, errBusy)
 }

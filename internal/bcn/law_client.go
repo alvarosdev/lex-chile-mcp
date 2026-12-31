@@ -26,6 +26,7 @@ import (
 	"resty.dev/v3"
 
 	"github.com/alvarosdev/lex-chile-mcp/internal/config"
+	"github.com/alvarosdev/lex-chile-mcp/internal/upstream"
 )
 
 // Resource ids in api.resources.yaml.
@@ -92,8 +93,28 @@ type Client struct {
 	clients    map[string]*resty.Client
 	converters sync.Pool
 	flights    singleflight.Group
-	normas     *etagCache[NormaFull]
-	historias  *etagCache[[]HistoriaGrupo]
+	normas     *upstream.Cache[etagEntry[NormaFull]]
+	historias  *upstream.Cache[etagEntry[[]HistoriaGrupo]]
+}
+
+// cacheMax bounds each cache. Entries do not expire: the ETag tells whether
+// they are still valid.
+const cacheMax = 100
+
+// summaryFreshness is how long a summary may be served without asking BCN
+// whether the norm changed.
+const summaryFreshness = 10 * time.Minute
+
+// operationLimit bounds one operation: attempts and backoff. MCP clients
+// usually give up after 60 seconds.
+const operationLimit = 50 * time.Second
+
+// etagEntry holds one value, the ETag of its response and when BCN last
+// confirmed it.
+type etagEntry[T any] struct {
+	etag    string
+	value   T
+	checked time.Time
 }
 
 // NewClient builds a Client from the resources contract.
@@ -103,8 +124,8 @@ func NewClient(resources *config.Resources, logger *slog.Logger) *Client {
 		resources:  resources,
 		clients:    make(map[string]*resty.Client, len(resources.Resources)),
 		converters: sync.Pool{New: func() any { return newConverter() }},
-		normas:     newEtagCache[NormaFull](),
-		historias:  newEtagCache[[]HistoriaGrupo](),
+		normas:     upstream.NewCache[etagEntry[NormaFull]](cacheMax, 0),
+		historias:  upstream.NewCache[etagEntry[[]HistoriaGrupo]](cacheMax, 0),
 	}
 	for name, res := range resources.Resources {
 		c.clients[name] = c.newRestyClient(name, res)
@@ -115,16 +136,12 @@ func NewClient(resources *config.Resources, logger *slog.Logger) *Client {
 // newRestyClient configures one resty client per resource: base URL,
 // timeout, count-based circuit breaker, and error logging per attempt.
 func (c *Client) newRestyClient(name string, res config.Resource) *resty.Client {
+	breaker := upstream.NewBreaker(res.CircuitBreaker)
 	client := resty.New()
 	return client.
-		SetTransport(notFoundTransport{base: client.Transport()}).
+		SetTransport(notFoundTransport{base: upstream.NewTransport(client.Transport(), breaker, time.Duration(res.Timeout))}).
 		SetBaseURL(res.URL).
-		SetTimeout(time.Duration(res.Timeout)).
-		SetCircuitBreaker(resty.NewCircuitBreakerCount(
-			uint64(res.CircuitBreaker.FailureThreshold),
-			uint64(res.CircuitBreaker.SuccessThreshold),
-			time.Duration(res.CircuitBreaker.ResetTimeout),
-		)).
+		SetCircuitBreaker(breaker).
 		OnError(func(req *resty.Request, err error) {
 			c.logger.Debug("bcn request attempt failed",
 				"resource", name,
@@ -379,6 +396,8 @@ var retryConditions = []resty.RetryConditionFunc{
 // Search calls buscarjson with the query parameters, decodes the
 // heterogeneous response and sanitizes every result summary.
 func (c *Client) Search(ctx context.Context, params SearchParams) (SearchResponse, error) {
+	ctx, cancel := upstream.WithLimit(ctx, operationLimit)
+	defer cancel()
 	res := c.resources.Resources[resourceSearchLaws]
 	var result SearchResponse
 
@@ -431,17 +450,12 @@ func normaCacheKey(q NormaQuery) string {
 //
 // Concurrent requests for the same (norm, version) are coalesced with
 // singleflight: they share ONE call to BCN (retry and breaker run inside
-// the flight). If the leader's context cancels, the flight errors for
-// every waiter — the same timeout behavior as before.
+// the flight), which goes on when the caller that started it leaves.
 func (c *Client) GetNorma(ctx context.Context, q NormaQuery) (NormaFull, error) {
 	key := normaCacheKey(q)
-	v, err, _ := c.flights.Do(key, func() (any, error) {
+	return upstream.Share(ctx, &c.flights, key, operationLimit, func(ctx context.Context) (NormaFull, error) {
 		return c.getNormaOnce(ctx, q, key)
 	})
-	if err != nil {
-		return NormaFull{}, err
-	}
-	return v.(NormaFull), nil
 }
 
 // maxNormResponseBytes bounds the norm response body. The largest known
@@ -453,7 +467,7 @@ const maxNormResponseBytes = 5 << 20
 // with ETag revalidation, bounded body read, decode, convert and store.
 func (c *Client) getNormaOnce(ctx context.Context, q NormaQuery, key string) (NormaFull, error) {
 	res := c.resources.Resources[resourceGetLaw]
-	entry, cached := c.normas.get(key)
+	entry, cached := c.normas.Get(key)
 
 	req := c.clients[resourceGetLaw].R().
 		SetContext(ctx).
@@ -468,7 +482,7 @@ func (c *Client) getNormaOnce(ctx context.Context, q NormaQuery, key string) (No
 	if q.VersionDate != "" {
 		req.SetQueryParam("idVersion", q.VersionDate)
 	}
-	if cached {
+	if cached && entry.etag != "" {
 		req.SetHeader("If-None-Match", entry.etag)
 	}
 
@@ -482,6 +496,8 @@ func (c *Client) getNormaOnce(ctx context.Context, q NormaQuery, key string) (No
 	// A 304 on a cached norm is a hit: serve the cached copy.
 	if resp.StatusCode() == http.StatusNotModified && cached {
 		c.logger.Debug("bcn get norm cache hit", "norm_id", q.NormID, "version_date", q.VersionDate)
+		entry.checked = time.Now()
+		c.normas.Put(key, entry)
 		return entry.value, nil
 	}
 	if resp.StatusCode() == http.StatusNotFound {
@@ -521,7 +537,7 @@ func (c *Client) getNormaOnce(ctx context.Context, q NormaQuery, key string) (No
 	// Append (never replace) the canonical norm types from the catalog.
 	enrichCanonicalTypes(&result)
 
-	c.normas.put(key, etagEntry[NormaFull]{etag: resp.Header().Get("ETag"), value: result})
+	c.normas.Put(key, etagEntry[NormaFull]{etag: resp.Header().Get("ETag"), value: result, checked: time.Now()})
 	return result, nil
 }
 
@@ -545,12 +561,11 @@ func readBounded(r io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// GetNormaSummary returns the lightweight metadata view of a norm. On a
-// cache hit it derives the summary from the cached entry without any HTTP
-// call; on a miss it goes through GetNorma (full flow with revalidation)
-// and projects. The cache entry is shared, so a later get_law benefits.
+// GetNormaSummary returns the lightweight metadata view of a norm. A cached
+// entry that BCN confirmed recently is projected without any HTTP call;
+// otherwise it goes through GetNorma (full flow with revalidation). The cache entry is shared, so a later get_law benefits.
 func (c *Client) GetNormaSummary(ctx context.Context, q NormaQuery) (NormaSummary, error) {
-	if entry, ok := c.normas.get(normaCacheKey(q)); ok {
+	if entry, ok := c.normas.Get(normaCacheKey(q)); ok && time.Since(entry.checked) < summaryFreshness {
 		c.logger.Debug("bcn norm summary cache hit", "norm_id", q.NormID, "version_date", q.VersionDate)
 		return projectSummary(entry.value), nil
 	}
@@ -565,9 +580,11 @@ func (c *Client) GetNormaSummary(ctx context.Context, q NormaQuery) (NormaSummar
 // cached per norm with ETag revalidation (the endpoint sends ETag and
 // answers 304). A nonexistent norm yields an empty list — no error.
 func (c *Client) GetLawHistory(ctx context.Context, normID int64) ([]HistoriaGrupo, error) {
+	ctx, cancel := upstream.WithLimit(ctx, operationLimit)
+	defer cancel()
 	res := c.resources.Resources[resourceGetLawHist]
 	key := strconv.FormatInt(normID, 10)
-	entry, cached := c.historias.get(key)
+	entry, cached := c.historias.Get(key)
 
 	req := c.clients[resourceGetLawHist].R().
 		SetContext(ctx).
@@ -576,7 +593,7 @@ func (c *Client) GetLawHistory(ctx context.Context, normID int64) ([]HistoriaGru
 		SetRetryWaitTime(time.Duration(res.Retry.Backoff)).
 		SetRetryMaxWaitTime(time.Duration(res.Retry.MaxBackoff)).
 		SetRetryConditions(retryConditions...)
-	if cached {
+	if cached && entry.etag != "" {
 		req.SetHeader("If-None-Match", entry.etag)
 	}
 
@@ -595,7 +612,7 @@ func (c *Client) GetLawHistory(ctx context.Context, normID int64) ([]HistoriaGru
 		return nil, fmt.Errorf("get law history: unexpected status %d", resp.StatusCode())
 	}
 
-	c.historias.put(key, etagEntry[[]HistoriaGrupo]{etag: resp.Header().Get("ETag"), value: result})
+	c.historias.Put(key, etagEntry[[]HistoriaGrupo]{etag: resp.Header().Get("ETag"), value: result, checked: time.Now()})
 	return result, nil
 }
 

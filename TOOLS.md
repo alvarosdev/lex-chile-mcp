@@ -7,7 +7,8 @@ Documento técnico de referencia. Describe las 15 herramientas MCP que expone el
 - **Identificadores**: cada buscador devuelve los identificadores que usan las herramientas de consulta (`get_*`). Nunca invente identificadores: obténgalos siempre del resultado de una búsqueda.
 - **Respuestas dobles**: toda herramienta devuelve contenido de texto legible para el modelo **y** un `structuredContent` tipado con los mismos datos; el texto es una vista de los datos estructurados, sin divergencia.
 - **Citas**: cite siempre los campos `url` y `pdf_url` (o `documento_cic_pdf_web` en consolidados) que acompañan a cada resultado de CGR, y verifique el contenido contra el documento oficial.
-- **Pacing**: deje 3-4 segundos entre llamadas consecutivas hacia `contraloria.cl`. Los servicios consultados son públicos: evite saturarlos.
+- **Pacing**: el servidor envía a `contraloria.cl` una petición cada 3 segundos como máximo, compartida entre todos los clientes. Las llamadas simultáneas esperan su turno; si la espera es excesiva, la respuesta pide reintentar más tarde.
+- **Vigencia de los datos**: las búsquedas de Contraloría se guardan 5 minutos y los documentos y conteos, 10. Las normas de BCN se revalidan con la fuente.
 
 ---
 
@@ -123,6 +124,7 @@ Ficha de un instructivo general: materia, descriptores, carácter y `documento_c
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `instructivo_id` | string | Sí | Por ejemplo `IN23N26` o `E462387N24`. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### get_cgr_contable
 
@@ -131,22 +133,25 @@ Ficha de un oficio contable: número, normativa contable, tipo, parte, destinata
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `contable_id` | string | Sí | Por ejemplo `E080961` o `OFE0809612600`. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### get_cgr_auditoria
 
-Ficha de un informe final de auditoría: número, nombre, tipo, objetivo, conclusiones, universo, muestra, destinatarios, servicio, unidad CGR y fecha. El campo `contenido_pdf` se trunca a 30 000 caracteres cuando es mayor; la respuesta lo indica (`truncated`) junto con el enlace al PDF oficial para la lectura íntegra.
+Ficha de un informe final de auditoría: número, nombre, tipo, objetivo, conclusiones, universo, muestra, destinatarios, servicio, unidad CGR y fecha. `truncated` indica que quedan partes por leer.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `auditoria_id` | string | Sí | Por ejemplo `371/2026` o `371N26`. Distintas auditorías pueden compartir número: en ese caso la respuesta lista las opciones (`371/2019@<clave>`) y debe repetir la llamada con una de ellas. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### get_cgr_consolidado
 
-Ficha de un consolidado CIC: número, nombre, tipo, reseña, fecha, unidad CGR, sector y `contenido_extraido` (también truncado a 30 000 caracteres cuando corresponde), con enlace al documento oficial.
+Ficha de un consolidado CIC: número, nombre, tipo, reseña, fecha, unidad CGR, sector y `contenido_extraido`, con enlace al documento oficial.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `consolidado_id` | string | Sí | Por ejemplo `CIC21/2026`. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### get_cgr_cuenta
 
@@ -155,6 +160,7 @@ Ficha de una sentencia del Juzgado de Cuentas: número de sentencia y de expedie
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `cuenta_id` | string | Sí | Identificador numérico, por ejemplo `2982331`. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### get_cgr_legislacion
 
@@ -163,6 +169,7 @@ Ficha de un registro de legislación (toma de razón): tipo, número, organismo,
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `legislacion_id` | string | Sí | Por ejemplo `RZA005691400` o `LEN152676316`. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### count_cgr_jurisprudencia
 
@@ -210,6 +217,6 @@ El servidor registra 16 guías que enseñan al modelo el flujo de trabajo paso a
 ## Límites y buenas prácticas
 
 - **Presupuesto de salida**: `get_law` degrada a mapa navegable cuando la norma excede el presupuesto; recorte por `section_id` en lugar de reintentar.
-- **Truncamientos**: `get_cgr_auditoria` y `get_cgr_consolidado` truncan el contenido a 30 000 caracteres; `get_cgr_dictamen` pagina por ~100 000 caracteres con el parámetro `part`. Use siempre los enlaces PDF oficiales para la lectura completa.
-- **Pacing**: 3-4 segundos entre llamadas a `contraloria.cl`; no ejecute reintentos en bucle ante fallos por carga.
+- **Documentos largos**: todas las fichas `get_cgr_*` se entregan en partes de ~100 000 caracteres con el parámetro `part`; ninguna corta el texto sin avisar.
+- **Pacing**: el servidor espacia las llamadas a `contraloria.cl`; no ejecute reintentos en bucle ante fallos por carga.
 - **Verificación**: todo dato debe contrastarse contra el texto retornado por las herramientas y, para efectos formales, contra la fuente oficial (bcn.cl / contraloria.cl). Nunca cite artículos ni identificadores que no aparezcan en una respuesta.

@@ -23,6 +23,7 @@ import (
 	"resty.dev/v3"
 
 	"github.com/alvarosdev/lex-chile-mcp/internal/config"
+	"github.com/alvarosdev/lex-chile-mcp/internal/upstream"
 )
 
 // Resource ids in api.resources.yaml.
@@ -32,6 +33,19 @@ const (
 )
 
 var allowedSources = []string{"dictamenes", "instructivos", "contable", "auditoria", "legislacion", "cuentas", "consolidados", "web", "todos"}
+
+const (
+	// operationLimit bounds one operation: waiting for its turn, attempts
+	// and backoff. MCP clients usually give up after 60 seconds.
+	operationLimit = 50 * time.Second
+
+	// Results by date change during the day; documents seldom change.
+	searchTTL   = 5 * time.Minute
+	documentTTL = 10 * time.Minute
+
+	cacheMax      = 100
+	cacheMaxHeavy = 20 // auditoria and legislacion: large documents
+)
 
 // Errors per type.
 var (
@@ -44,6 +58,7 @@ var (
 	ErrLegislacionNotFound = errors.New("legislacion not found")
 
 	errResponseTooLarge = errors.New("response too large")
+	errBusy             = errors.New("too many requests waiting for contraloria.cl, try again in a minute")
 )
 
 // CgrClient defines the operations the MCP tools need from the CGR API.
@@ -68,15 +83,15 @@ type Client struct {
 	resources     *config.Resources
 	clients       map[string]*resty.Client
 	flights       singleflight.Group
-	searches      *lruCache[SearchResponse]
-	dictamenes    *lruCache[DictamenFull]
-	instructivos  *lruCache[InstructivoFull]
-	contables     *lruCache[ContableFull]
-	auditorias    *lruCache[AuditoriaFull]
-	consolidados  *lruCache[ConsolidadoFull]
-	cuentas       *lruCache[CuentaFull]
-	legislaciones *lruCache[LegislacionFull]
-	counts        *lruCache[CountResponse]
+	searches      *upstream.Cache[SearchResponse]
+	dictamenes    *upstream.Cache[DictamenFull]
+	instructivos  *upstream.Cache[InstructivoFull]
+	contables     *upstream.Cache[ContableFull]
+	auditorias    *upstream.Cache[AuditoriaFull]
+	consolidados  *upstream.Cache[ConsolidadoFull]
+	cuentas       *upstream.Cache[CuentaFull]
+	legislaciones *upstream.Cache[LegislacionFull]
+	counts        *upstream.Cache[CountResponse]
 }
 
 // NewClient builds a Client from the resources contract.
@@ -85,34 +100,41 @@ func NewClient(resources *config.Resources, logger *slog.Logger) *Client {
 		logger:        logger,
 		resources:     resources,
 		clients:       make(map[string]*resty.Client, len(resources.Resources)),
-		searches:      newLRUCache[SearchResponse](),
-		dictamenes:    newLRUCache[DictamenFull](),
-		instructivos:  newLRUCacheWithMax[InstructivoFull](cacheMaxLight),
-		contables:     newLRUCacheWithMax[ContableFull](cacheMaxLight),
-		auditorias:    newLRUCacheWithMax[AuditoriaFull](cacheMaxHeavy),
-		consolidados:  newLRUCacheWithMax[ConsolidadoFull](cacheMaxLight),
-		cuentas:       newLRUCacheWithMax[CuentaFull](cacheMaxLight),
-		legislaciones: newLRUCacheWithMax[LegislacionFull](cacheMaxHeavy),
-		counts:        newLRUCache[CountResponse](),
+		searches:      upstream.NewCache[SearchResponse](cacheMax, searchTTL),
+		dictamenes:    upstream.NewCache[DictamenFull](cacheMax, documentTTL),
+		instructivos:  upstream.NewCache[InstructivoFull](cacheMax, documentTTL),
+		contables:     upstream.NewCache[ContableFull](cacheMax, documentTTL),
+		auditorias:    upstream.NewCache[AuditoriaFull](cacheMaxHeavy, documentTTL),
+		consolidados:  upstream.NewCache[ConsolidadoFull](cacheMax, documentTTL),
+		cuentas:       upstream.NewCache[CuentaFull](cacheMax, documentTTL),
+		legislaciones: upstream.NewCache[LegislacionFull](cacheMaxHeavy, documentTTL),
+		counts:        upstream.NewCache[CountResponse](cacheMax, documentTTL),
 	}
-	for name, res := range resources.Resources {
-		if name == resourceCgrSearch || name == resourceCgrCount {
-			c.clients[name] = c.newRestyClient(name, res)
+	// Both resources are the same service, so they share the pacer: the
+	// longest interval applies.
+	pacer := upstream.NewPacer(time.Duration(max(
+		resources.Resources[resourceCgrSearch].MinInterval,
+		resources.Resources[resourceCgrCount].MinInterval,
+	)))
+	for _, name := range []string{resourceCgrSearch, resourceCgrCount} {
+		if res, ok := resources.Resources[name]; ok {
+			c.clients[name] = c.newRestyClient(name, res, pacer)
 		}
 	}
 	return c
 }
 
-func (c *Client) newRestyClient(name string, res config.Resource) *resty.Client {
-	return resty.New().
+func (c *Client) newRestyClient(name string, res config.Resource, pacer resty.RateLimiter) *resty.Client {
+	breaker := upstream.NewBreaker(res.CircuitBreaker)
+	client := resty.New()
+	if pacer != nil {
+		client.SetRateLimiter(pacer)
+	}
+	return client.
+		SetTransport(upstream.NewTransport(client.Transport(), breaker, time.Duration(res.Timeout))).
 		SetBaseURL(res.URL).
-		SetTimeout(time.Duration(res.Timeout)).
 		SetRetryAllowNonIdempotent(true).
-		SetCircuitBreaker(resty.NewCircuitBreakerCount(
-			uint64(res.CircuitBreaker.FailureThreshold),
-			uint64(res.CircuitBreaker.SuccessThreshold),
-			time.Duration(res.CircuitBreaker.ResetTimeout),
-		)).
+		SetCircuitBreaker(breaker).
 		OnError(func(req *resty.Request, err error) {
 			c.logger.Debug("cgr request attempt failed",
 				"resource", name,
@@ -178,18 +200,22 @@ func truncateLogQuery(q string) string {
 	return q
 }
 
-func timeoutForSource(source string) (time.Duration, int, time.Duration, time.Duration) {
-	s := strings.ToLower(strings.TrimSpace(source))
-	switch s {
-	case "contable", "instructivos", "consolidados", "cuentas":
-		return 10 * time.Second, 3, 500 * time.Millisecond, 5 * time.Second
-	case "dictamenes", "web", "todos":
-		return 12 * time.Second, 3, 500 * time.Millisecond, 5 * time.Second
-	case "auditoria", "legislacion":
-		return 15 * time.Second, 2, 1 * time.Second, 4 * time.Second
-	default:
-		return 12 * time.Second, 3, 500 * time.Millisecond, 5 * time.Second
+// policyForSource returns the time that one attempt may take and the retries
+// of a source. The heavy sources answer with several MB.
+func policyForSource(source string) (time.Duration, config.Retry) {
+	retry := config.Retry{
+		Attempts:   3,
+		Backoff:    config.Duration(500 * time.Millisecond),
+		MaxBackoff: config.Duration(5 * time.Second),
 	}
+	switch source {
+	case "contable", "instructivos", "consolidados", "cuentas":
+		return 10 * time.Second, retry
+	case "auditoria", "legislacion":
+		retry.Attempts = 2
+		return 15 * time.Second, retry
+	}
+	return 12 * time.Second, retry
 }
 
 func (c *Client) searchPath(source string) string {
@@ -237,16 +263,12 @@ func (c *Client) Search(ctx context.Context, params SearchParams) (SearchRespons
 		params.Query = q
 	}
 	key := searchCacheKey(params)
-	if v, ok := c.searches.get(key); ok {
+	if v, ok := c.searches.Get(key); ok {
 		return v, nil
 	}
-	v, err, _ := c.flights.Do(key, func() (any, error) {
+	return upstream.Share(ctx, &c.flights, key, operationLimit, func(ctx context.Context) (SearchResponse, error) {
 		return c.searchOnce(ctx, params, key)
 	})
-	if err != nil {
-		return SearchResponse{}, err
-	}
-	return v.(SearchResponse), nil
 }
 
 // SearchDictamenes is an alias that calls Search with Source=dictamenes if caller didn't set Source.
@@ -275,9 +297,7 @@ const (
 
 // searchRequest sends one search to the source endpoint and returns the body.
 func (c *Client) searchRequest(ctx context.Context, params SearchParams, maxBytes int64) ([]byte, error) {
-	timeout, attempts, backoff, maxBackoff := timeoutForSource(params.Source)
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	timeout, retry := policyForSource(params.Source)
 	return c.post(ctx, resourceCgrSearch, c.searchPath(params.Source), cgrSearchRequest{
 		Search:      params.Query,
 		ExactSearch: params.ExactSearch,
@@ -286,22 +306,18 @@ func (c *Client) searchRequest(ctx context.Context, params SearchParams, maxByte
 		DateName:    "fecha_documento",
 		Source:      params.Source,
 		Page:        params.Page - 1, // the API is 0-indexed
-	}, config.Retry{
-		Attempts:   attempts,
-		Backoff:    config.Duration(backoff),
-		MaxBackoff: config.Duration(maxBackoff),
-	}, maxBytes)
+	}, timeout, retry, maxBytes)
 }
 
 // post is the only place that calls the CGR API: headers, retries, status
 // mapping and a hard limit on the body size.
-func (c *Client) post(ctx context.Context, resource, path string, body any, retry config.Retry, maxBytes int64) ([]byte, error) {
+func (c *Client) post(ctx context.Context, resource, path string, body any, timeout time.Duration, retry config.Retry, maxBytes int64) ([]byte, error) {
 	client, ok := c.clients[resource]
 	if !ok {
 		return nil, fmt.Errorf("resource %q not configured", resource)
 	}
 	resp, err := client.R().
-		SetContext(ctx).
+		SetContext(upstream.WithAttemptTimeout(ctx, timeout)).
 		SetHeader("Accept", "application/json").
 		SetHeader("Content-Type", "application/json").
 		SetHeader("Origin", "https://www.contraloria.cl").
@@ -313,6 +329,9 @@ func (c *Client) post(ctx context.Context, resource, path string, body any, retr
 		SetRetryConditions(retryConditions...).
 		SetResponseDoNotParse(true).
 		Post(path)
+	if errors.Is(err, resty.ErrRateLimitExceeded) {
+		return nil, errBusy
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +400,7 @@ func (c *Client) searchOnce(ctx context.Context, params SearchParams, key string
 	if len(data) > 2<<20 && (params.Source == "auditoria" || params.Source == "legislacion") {
 		c.logger.Debug("cgr search heavy not cached", "source", params.Source, "size", len(data))
 	} else {
-		c.searches.put(key, out)
+		c.searches.Put(key, out)
 	}
 	c.logger.Debug("cgr search ok",
 		"query", truncateLogQuery(params.Query),
@@ -401,16 +420,12 @@ func (c *Client) CountJurisprudencia(ctx context.Context, query string, exactSea
 		query = q
 	}
 	key := countCacheKey(query, exactSearch)
-	if v, ok := c.counts.get(key); ok {
+	if v, ok := c.counts.Get(key); ok {
 		return v, nil
 	}
-	v, err, _ := c.flights.Do(key, func() (any, error) {
+	return upstream.Share(ctx, &c.flights, key, operationLimit, func(ctx context.Context) (CountResponse, error) {
 		return c.countOnce(ctx, query, exactSearch, key)
 	})
-	if err != nil {
-		return CountResponse{}, err
-	}
-	return v.(CountResponse), nil
 }
 
 type cgrCountRequest struct {
@@ -427,7 +442,7 @@ func (c *Client) countOnce(ctx context.Context, query string, exactSearch bool, 
 		Search:      query,
 		ExactSearch: exactSearch,
 	}
-	data, err := c.post(ctx, resourceCgrCount, res.Path, body, res.Retry, maxCountBytes)
+	data, err := c.post(ctx, resourceCgrCount, res.Path, body, time.Duration(res.Timeout), res.Retry, maxCountBytes)
 	if err != nil {
 		c.logger.Error("cgr count failed", "error", err, "query", truncateLogQuery(query))
 		return CountResponse{}, fmt.Errorf("count jurisprudencia: %w", err)
@@ -445,7 +460,7 @@ func (c *Client) countOnce(ctx context.Context, query string, exactSearch bool, 
 		Total:   wire.Hits.Total.Value,
 		Buckets: buckets,
 	}
-	c.counts.put(key, out)
+	c.counts.Put(key, out)
 	c.logger.Debug("cgr count ok", "query", truncateLogQuery(query), "total", out.Total)
 	return out, nil
 }
