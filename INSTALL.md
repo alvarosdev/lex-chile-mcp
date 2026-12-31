@@ -88,7 +88,7 @@ No escucha puertos: habla el protocolo MCP por stdin/stdout. En este modo **el a
 podman build -t lex-chile-mcp:local .
 
 # modo HTTP: dejarlo corriendo en el puerto 8000
-podman run -d --name lex-chile-mcp -p 8000:8000 lex-chile-mcp:local
+podman run -d --name lex-chile-mcp -p 127.0.0.1:8000:8000 lex-chile-mcp:local
 
 # modo STDIO: no use este comando a mano; es el que configura en el agente
 podman run --rm -i -e MCP_TRANSPORT=stdio lex-chile-mcp:local
@@ -97,7 +97,7 @@ podman run --rm -i -e MCP_TRANSPORT=stdio lex-chile-mcp:local
 | Opción | Qué hace |
 |---|---|
 | `-d` | Ejecuta en segundo plano. |
-| `-p 8000:8000` | Publica el puerto del contenedor en su equipo. |
+| `-p 127.0.0.1:8000:8000` | Publica el puerto solo para su equipo. Sin `127.0.0.1:` queda abierto a toda la red: en ese caso configure `MCP_AUTH_TOKEN`. |
 | `--name lex-chile-mcp` | Nombre fijo para administrarlo (`podman logs`, `podman rm`). |
 | `--rm -i` (STDIO) | Elimina el contenedor al cerrarse y mantiene la entrada estándar abierta. No agregue `-t`: la terminal corrompería el protocolo. |
 | `-e MCP_TRANSPORT=stdio` | Cambia el modo de ejecución. |
@@ -105,7 +105,7 @@ podman run --rm -i -e MCP_TRANSPORT=stdio lex-chile-mcp:local
 Con clave de acceso (solo tiene efecto en HTTP):
 
 ```bash
-podman run -d --name lex-chile-mcp -p 8000:8000 -e MCP_AUTH_TOKEN=tu-clave lex-chile-mcp:local
+podman run -d --name lex-chile-mcp -p 127.0.0.1:8000:8000 -e MCP_AUTH_TOKEN=tu-clave lex-chile-mcp:local
 ```
 
 Variante endurecida: `make podman-run` añade `--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges` — el servidor no escribe en disco (configuración embebida, caché en memoria), por lo que puede ejecutarse con el sistema de archivos en solo lectura y sin privilegios.
@@ -118,7 +118,7 @@ Los comandos son los mismos cambiando `podman` por `docker`:
 
 ```bash
 docker build -t lex-chile-mcp:local .
-docker run -d --name lex-chile-mcp -p 8000:8000 lex-chile-mcp:local
+docker run -d --name lex-chile-mcp -p 127.0.0.1:8000:8000 lex-chile-mcp:local
 docker run --rm -i -e MCP_TRANSPORT=stdio lex-chile-mcp:local
 ```
 
@@ -262,6 +262,9 @@ Se leen una sola vez al arrancar. La URL completa del endpoint es `http://MCP_HO
 | `MCP_PORT` | `8000` | Puerto de escucha (solo HTTP). |
 | `MCP_PATH` | `/mcp` | Ruta del endpoint MCP (solo HTTP). |
 | `MCP_AUTH_TOKEN` | *(vacío)* | Exige el encabezado `Authorization: Bearer <token>` en HTTP. En STDIO se ignora. |
+| `MCP_BIND` | `127.0.0.1` | Solo en compose: dirección del equipo donde se publica el puerto. Use `0.0.0.0` junto con `MCP_AUTH_TOKEN` para atender a otros equipos. |
+
+Un valor no válido de `MCP_TRANSPORT` o `MCP_PATH` detiene el arranque con un mensaje que lo explica. Si el servidor escucha fuera de su equipo sin token, lo advierte en el registro. Las peticiones de páginas web de otro origen se rechazan.
 
 ## 6. Verificación
 
@@ -276,15 +279,15 @@ Para una prueba de punta a punta (negociación MCP, listado de herramientas y co
 make smoke                # con clave: SMOKE_TOKEN=tu-clave make smoke
 ```
 
-Nota: el binario no implementa `--version` ni `--help`; las opciones desconocidas se ignoran y el servidor arranca con su configuración por defecto o la de sus variables de entorno.
+Nota: el binario no implementa `--version` ni `--help`; la única orden es `lex-chile-mcp healthcheck`, que consulta `/health` del servidor en ejecución y termina con código 0 si responde. Las demás opciones se ignoran y el servidor arranca con su configuración por defecto o la de sus variables de entorno.
 
 ## 7. Problemas frecuentes
 
 | Síntoma | Causa probable | Solución |
 |---|---|---|
-| `bind: address already in use` al arrancar | El puerto 8000 está ocupado | Use otro puerto: `MCP_PORT=8080` (y `-p 8080:8000` en el contenedor). |
+| `bind: address already in use` al arrancar | El puerto 8000 está ocupado | Use otro puerto: `MCP_PORT=8080` (y `-p 127.0.0.1:8080:8000` en el contenedor). |
 | `401 Unauthorized` desde el agente | Hay token configurado y falta el encabezado | Agregue `--header "Authorization: Bearer <token>"` o vacíe `MCP_AUTH_TOKEN`. |
-| Consultas a Contraloría lentas o con timeout | Carga del servicio público o llamadas seguidas | Respete el pacing de 3-4 segundos; evite `count_cgr_jurisprudencia` bajo carga; use `order="score"` con muchos resultados. |
+| Consultas a Contraloría lentas o con timeout | Carga del servicio público o llamadas seguidas (el servidor envía una cada 3 segundos) | Espere un minuto; evite `count_cgr_jurisprudencia` bajo carga; use `order="score"` con muchos resultados. |
 | `podman-compose: command not found` (y `docker compose` ausente) | Ninguna herramienta de compose instalada | Instale `podman-compose` o Docker Compose, o administre el contenedor con `podman run` directo. |
 
 ## 8. Desinstalar

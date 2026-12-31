@@ -81,7 +81,7 @@ Compare la Ley 20.000 entre 2015 y 2020
 
 ```bash
 podman pull ghcr.io/alvarosdev/lex-chile-mcp:latest
-podman run -d --name lex-chile-mcp -p 8000:8000 ghcr.io/alvarosdev/lex-chile-mcp:latest
+podman run -d --name lex-chile-mcp -p 127.0.0.1:8000:8000 ghcr.io/alvarosdev/lex-chile-mcp:latest
 curl http://localhost:8000/health   # {"status":"healthy"}
 ```
 
