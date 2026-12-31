@@ -207,3 +207,12 @@ func TestShare_PanicIsAnError(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "unexpected document")
 }
+
+func TestTransport_WithoutTimeoutStillAnswers(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer server.Close()
+	client := http.Client{Transport: NewTransport(http.DefaultTransport, testBreaker(), 0)}
+	resp, err := client.Get(server.URL)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+}

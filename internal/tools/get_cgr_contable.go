@@ -59,7 +59,7 @@ func makeGetCgrContable(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrContableA
 			}
 			return errorResult(fmt.Sprintf("get cgr contable failed: %v", err)), GetCgrContableOutput{}, nil
 		}
-		view, err := viewPart(full.Texto, part)
+		view, err := viewPart(args.ContableID, full.Texto, part)
 		if err != nil {
 			return errorResult(err.Error()), GetCgrContableOutput{}, nil
 		}

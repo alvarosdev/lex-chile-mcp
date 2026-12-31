@@ -124,3 +124,46 @@ func TestHealthcheck(t *testing.T) {
 	require.Error(t, healthcheck(server.Config{Transport: "http", Host: host, Port: port}))
 	require.NoError(t, healthcheck(server.Config{Transport: "stdio"}))
 }
+
+func TestServe_SlowCallOutlivesTheBodyTimeout(t *testing.T) {
+	canceled := make(chan error, 1)
+	server := httptest.NewUnstartedServer(limitBodyTime(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		time.Sleep(300 * time.Millisecond) // a slow tool
+		canceled <- r.Context().Err()
+		_, _ = io.WriteString(w, "complete")
+	}), 100*time.Millisecond))
+	server.Start()
+	defer server.Close()
+	for _, body := range []io.Reader{strings.NewReader("x"), nil} {
+		req, err := http.NewRequest(http.MethodPost, server.URL, body)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		b, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		require.Equal(t, "complete", string(b))
+		require.NoError(t, <-canceled)
+	}
+}
+
+func TestServe_SlowBodyIsCut(t *testing.T) {
+	result := make(chan error, 1)
+	server := httptest.NewServer(limitBodyTime(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, err := io.ReadAll(r.Body)
+		result <- err
+	}), 50*time.Millisecond))
+	defer server.Close()
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = io.WriteString(conn, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\npartial")
+	require.NoError(t, err)
+	select {
+	case err := <-result:
+		require.Error(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("a client that never finishes its body holds the connection")
+	}
+}

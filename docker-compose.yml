@@ -25,7 +25,7 @@ services:
     security_opt:
       - "no-new-privileges:true"
     healthcheck:
-      test: ["CMD", "lex-chile-mcp", "healthcheck"]
+      test: ["CMD", "/usr/local/bin/lex-chile-mcp", "healthcheck"]
       interval: 30s
       timeout: 10s
       retries: 3

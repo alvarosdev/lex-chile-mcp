@@ -55,6 +55,6 @@ prompts:
     MCP is the source of truth — verify every claim against tool output. For method, see interpret_dictamen.
     Respond in {{if .lang}}{{.lang}}{{else}}the user's language (default Spanish){{end}}.
 
-    Step 1: call {{.tool_get_cgr_auditoria}}(auditoria_id="{{.auditoria_id}}") or {{.tool_get_cgr_consolidado}}(consolidado_id="{{.consolidado_id}}") and read resena, contenido_extraido (may be truncated at 30k chars with notice + pdf link), objetivo, conclusiones, plus pdf or documento_cic_pdf_web.
+    Step 1: call {{.tool_get_cgr_auditoria}}(auditoria_id="{{.auditoria_id}}") or {{.tool_get_cgr_consolidado}}(consolidado_id="{{.consolidado_id}}") and read resena, contenido_extraido, objetivo, conclusiones, plus pdf or documento_cic_pdf_web.
     Step 2: structure the analysis: resena/contenido_extraido summary (if the range signal announces more parts, read them with part=2, part=3...; the official PDF is pdf/documento_cic_pdf_web), objetivo, conclusiones, and fiscalizacion context, citing url/pdf_url/documento_cic_pdf_web per claim. Do NOT expose internal URLs (old_url, 172.30.x).
     Interpret conditionally: "conforme al texto retornado ... podría interpretarse como ..." This is general information, not legal advice, just an information source; AI interpretation may vary between models and providers. Verify at url/pdf_url.

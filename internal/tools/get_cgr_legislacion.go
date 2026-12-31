@@ -60,7 +60,7 @@ func makeGetCgrLegislacion(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrLegisl
 			}
 			return errorResult(fmt.Sprintf("get cgr legislacion failed: %v", err)), GetCgrLegislacionOutput{}, nil
 		}
-		view, err := viewPart(full.Texto, part)
+		view, err := viewPart(args.LegislacionID, full.Texto, part)
 		if err != nil {
 			return errorResult(err.Error()), GetCgrLegislacionOutput{}, nil
 		}

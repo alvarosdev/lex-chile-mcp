@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -154,11 +155,11 @@ func newHandler(srv *mcp.Server, cfg server.Config) http.Handler {
 // in flight finish or drain expires.
 func serve(ctx context.Context, logger *slog.Logger, listener net.Listener, handler http.Handler, drain time.Duration) error {
 	httpSrv := &http.Server{
-		Handler:           handler,
-		ReadTimeout:       10 * time.Second,
-		ReadHeaderTimeout: 5 * time.Second, // anti-Slowloris: ReadTimeout does not cover header phase
-		// No WriteTimeout: it would cut the event streams and the slow
-		// tool calls. The clients of BCN and CGR bound their operations.
+		Handler:           limitBodyTime(handler, 10*time.Second),
+		ReadHeaderTimeout: 5 * time.Second, // anti-Slowloris
+		// No ReadTimeout nor WriteTimeout: they would cut the event streams
+		// and the slow tool calls. limitBodyTime bounds the request, and the
+		// clients of BCN and CGR bound their operations.
 		IdleTimeout: 120 * time.Second,
 	}
 	failed := make(chan error, 1)
@@ -178,6 +179,34 @@ func serve(ctx context.Context, logger *slog.Logger, listener net.Listener, hand
 		return httpSrv.Close()
 	}
 	return nil
+}
+
+// limitBodyTime bounds how long a client may take to send its body. It
+// replaces http.Server.ReadTimeout, whose deadline stays on the connection
+// after the body and cancels the calls that take longer to answer.
+func limitBodyTime(next http.Handler, limit time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Body != http.NoBody {
+			conn := http.NewResponseController(w)
+			_ = conn.SetReadDeadline(time.Now().Add(limit))
+			r.Body = &timedBody{ReadCloser: r.Body, received: func() { _ = conn.SetReadDeadline(time.Time{}) }}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// timedBody reports when the whole body has arrived.
+type timedBody struct {
+	io.ReadCloser
+	received func()
+}
+
+func (b *timedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.received()
+	}
+	return n, err
 }
 
 // healthcheck asks the running server for /health. The container image has
