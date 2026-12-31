@@ -221,14 +221,6 @@ func (s *CgrClientSuite) TestSingleflight_Coalescing() {
 	s.Equal(int32(1), atomic.LoadInt32(&calls), "singleflight should coalesce to 1 call")
 }
 
-func (s *CgrClientSuite) TestLRU_Eviction() {
-	cache := newLRUCache[int]()
-	for i := range cacheMax + 5 {
-		cache.put(string(rune('a'+i%26))+string(rune('0'+i%10)), i)
-	}
-	_, ok := cache.get("a0")
-	s.False(ok)
-}
 func (s *CgrClientSuite) TestSearch_InvalidSource_NoNetwork() {
 	var hit bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -140,4 +141,69 @@ func TestPacer(t *testing.T) {
 		}
 		require.InDelta(t, 6, time.Since(start).Seconds(), 0.01)
 	})
+}
+
+// testBreaker opens at the first failure.
+func testBreaker() *resty.CircuitBreakerCount {
+	return NewBreaker(config.CircuitBreaker{
+		FailureThreshold: 1, SuccessThreshold: 1, ResetTimeout: config.Duration(time.Minute),
+	})
+}
+
+func TestCountFailures_AnswerThatStopsHalfwayCounts(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("half"))
+		_ = http.NewResponseController(w).Flush()
+		<-release
+	}))
+	defer server.Close()
+	defer close(release)
+	breaker := testBreaker()
+	client := http.Client{Transport: CountFailures(http.DefaultTransport, breaker), Timeout: 50 * time.Millisecond}
+	resp, err := client.Get(server.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.NoError(t, breaker.Allow())
+	_, err = io.ReadAll(resp.Body)
+	require.Error(t, err)
+	require.ErrorIs(t, breaker.Allow(), resty.ErrCircuitBreakerOpen)
+}
+
+func TestCountFailures_CompleteAnswerDoesNotCount(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+	breaker := testBreaker()
+	client := http.Client{Transport: CountFailures(http.DefaultTransport, breaker)}
+	resp, err := client.Get(server.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	_, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, breaker.Allow())
+}
+
+func TestCountFailures_OperationLimitDoesNotCount(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	defer server.Close()
+	defer close(release)
+	breaker := testBreaker()
+	ctx, cancel := WithLimit(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	require.NoError(t, err)
+	_, err = CountFailures(http.DefaultTransport, breaker).RoundTrip(req)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NoError(t, breaker.Allow())
+}
+
+func TestShare_PanicIsAnError(t *testing.T) {
+	var group singleflight.Group
+	_, err := Share(context.Background(), &group, "op", time.Second, func(context.Context) (int, error) {
+		panic("unexpected document")
+	})
+	require.ErrorContains(t, err, "unexpected document")
 }

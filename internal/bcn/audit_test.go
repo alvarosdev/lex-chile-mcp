@@ -103,3 +103,28 @@ func TestUnfoldRange(t *testing.T) {
 	require.Equal(t, "dijo\n\nadiós", string([]rune(s)[from:to]))
 	require.False(t, strings.Contains(string(folded), "\n"))
 }
+
+func TestSummary_RevalidatesWhenNotConfirmedRecently(t *testing.T) {
+	var calls atomic.Int32
+	client := newLawClient(t, 100, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			w.Header().Set("ETag", `"v2"`)
+			_, _ = w.Write([]byte(`{"metadatos":{"titulo_norma":"X","derogado":true}}`))
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		_, _ = w.Write([]byte(`{"metadatos":{"titulo_norma":"X"}}`))
+	})
+	q := NormaQuery{NormID: 1}
+	_, err := client.GetNormaSummary(context.Background(), q)
+	require.NoError(t, err)
+	entry, _ := client.normas.Get(normaCacheKey(q))
+	entry.checked = entry.checked.Add(-summaryFreshness)
+	client.normas.Put(normaCacheKey(q), entry)
+
+	summary, err := client.GetNormaSummary(context.Background(), q)
+	require.NoError(t, err)
+	require.True(t, summary.Derogado, "a law derogated meanwhile must show as derogated")
+	require.Equal(t, int32(2), calls.Load())
+}

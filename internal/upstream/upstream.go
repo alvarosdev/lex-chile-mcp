@@ -6,7 +6,11 @@ package upstream
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -38,13 +42,53 @@ type failureCounter struct {
 
 func (t failureCounter) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.base.RoundTrip(req)
-	// A canceled request says nothing about the service.
-	if err != nil && !errors.Is(err, context.Canceled) {
-		t.breaker.ApplyPolicies(&resty.Response{
-			RawResponse: &http.Response{StatusCode: http.StatusGatewayTimeout},
-		})
+	if err != nil {
+		t.count(req.Context(), err)
+		return resp, err
 	}
-	return resp, err
+	resp.Body = &countedBody{ReadCloser: resp.Body, counter: t, ctx: req.Context()}
+	return resp, nil
+}
+
+// count records a failure of the service. A canceled request, or one that ran
+// out of the time of the whole operation (which includes waiting for its
+// turn), says nothing about the service.
+func (t failureCounter) count(ctx context.Context, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	if operation, ok := ctx.Value(operationContext{}).(context.Context); ok && operation.Err() != nil {
+		return
+	}
+	t.breaker.ApplyPolicies(&resty.Response{
+		RawResponse: &http.Response{StatusCode: http.StatusGatewayTimeout},
+	})
+}
+
+// countedBody counts an answer that stops halfway.
+type countedBody struct {
+	io.ReadCloser
+	counter failureCounter
+	ctx     context.Context
+	failed  bool
+}
+
+func (b *countedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF && !b.failed {
+		b.failed = true
+		b.counter.count(b.ctx, err)
+	}
+	return n, err
+}
+
+type operationContext struct{}
+
+// WithLimit bounds a whole operation: waiting for its turn, attempts and
+// backoff. The breaker does not count the attempts that this limit cuts.
+func WithLimit(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	return context.WithValue(ctx, operationContext{}, ctx), cancel
 }
 
 // NewPacer spaces the requests to one service: at most one per interval,
@@ -60,8 +104,15 @@ func NewPacer(interval time.Duration) resty.RateLimiter {
 // does not depend on the caller that started it: each caller stops waiting
 // when its own context ends, and limit bounds the work.
 func Share[T any](ctx context.Context, group *singleflight.Group, operation string, limit time.Duration, fn func(context.Context) (T, error)) (T, error) {
-	results := group.DoChan(operation, func() (any, error) {
-		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	results := group.DoChan(operation, func() (value any, err error) {
+		// This runs in its own goroutine: a panic here would end the server.
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("panic in an upstream operation", "panic", r, "stack", string(debug.Stack()))
+				err = fmt.Errorf("internal error: %v", r)
+			}
+		}()
+		work, cancel := WithLimit(context.WithoutCancel(ctx), limit)
 		defer cancel()
 		return fn(work)
 	})

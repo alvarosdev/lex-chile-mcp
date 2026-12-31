@@ -7,7 +7,8 @@ Documento técnico de referencia. Describe las 15 herramientas MCP que expone el
 - **Identificadores**: cada buscador devuelve los identificadores que usan las herramientas de consulta (`get_*`). Nunca invente identificadores: obténgalos siempre del resultado de una búsqueda.
 - **Respuestas dobles**: toda herramienta devuelve contenido de texto legible para el modelo **y** un `structuredContent` tipado con los mismos datos; el texto es una vista de los datos estructurados, sin divergencia.
 - **Citas**: cite siempre los campos `url` y `pdf_url` (o `documento_cic_pdf_web` en consolidados) que acompañan a cada resultado de CGR, y verifique el contenido contra el documento oficial.
-- **Pacing**: deje 3-4 segundos entre llamadas consecutivas hacia `contraloria.cl`. Los servicios consultados son públicos: evite saturarlos.
+- **Pacing**: el servidor envía a `contraloria.cl` una petición cada 3 segundos como máximo, compartida entre todos los clientes. Las llamadas simultáneas esperan su turno; si la espera es excesiva, la respuesta pide reintentar más tarde.
+- **Vigencia de los datos**: las búsquedas de Contraloría se guardan 5 minutos y los documentos y conteos, 10. Las normas de BCN se revalidan con la fuente.
 
 ---
 
@@ -211,5 +212,5 @@ El servidor registra 16 guías que enseñan al modelo el flujo de trabajo paso a
 
 - **Presupuesto de salida**: `get_law` degrada a mapa navegable cuando la norma excede el presupuesto; recorte por `section_id` en lugar de reintentar.
 - **Truncamientos**: `get_cgr_auditoria` y `get_cgr_consolidado` truncan el contenido a 30 000 caracteres; `get_cgr_dictamen` pagina por ~100 000 caracteres con el parámetro `part`. Use siempre los enlaces PDF oficiales para la lectura completa.
-- **Pacing**: 3-4 segundos entre llamadas a `contraloria.cl`; no ejecute reintentos en bucle ante fallos por carga.
+- **Pacing**: el servidor espacia las llamadas a `contraloria.cl`; no ejecute reintentos en bucle ante fallos por carga.
 - **Verificación**: todo dato debe contrastarse contra el texto retornado por las herramientas y, para efectos formales, contra la fuente oficial (bcn.cl / contraloria.cl). Nunca cite artículos ni identificadores que no aparezcan en una respuesta.
