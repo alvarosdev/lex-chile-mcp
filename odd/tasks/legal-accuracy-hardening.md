@@ -22,7 +22,7 @@ Push, PR and merge are the user's decision. Test command: `go test ./... -count=
 
 - [x] T1 (S1, S3, S8) CGR identity, typed hits, links, fields; single fetch path - inline
 - [x] T2 (S2) CGR sanitizer - inline
-- [ ] T3 (S4, S5, S6, S7, S8) BCN correctness - inline
+- [x] T3 (S4, S5, S6, S7, S8) BCN correctness - inline
 - [ ] T4 (S9) Upstream protection - inline, own commit (concurrency)
 - [ ] T5 (S10) CGR pagination - inline
 - [ ] T6 (S11) HTTP server and compose - inline, own commit (security)

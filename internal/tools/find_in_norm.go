@@ -16,10 +16,10 @@ import (
 const maxResults = 20
 
 // FindInNormArgs carries the arguments of the find_in_norm tool. Query is
-// plain literal text (case-insensitive substring, never a regex).
+// plain literal text (never a regex).
 type FindInNormArgs struct {
 	NormID      int64  `json:"norm_id" jsonschema:"the norm id (norm_id) from search_laws results"`
-	Query       string `json:"query" jsonschema:"plain text to find inside the norm (literal case-insensitive substring, never a regex)"`
+	Query       string `json:"query" jsonschema:"plain text to find inside the norm (literal substring, ignores case and accents, never a regex)"`
 	VersionDate string `json:"version_date,omitempty" jsonschema:"version in force at this date (YYYY-MM-DD, optional — defaults to the latest version)"`
 }
 
@@ -47,7 +47,7 @@ func RegisterFindInNorm(srv *mcp.Server, client bcn.LawClient) {
 	registerTool(srv, &mcp.Tool{
 		Name: "find_in_norm",
 		Description: "Find sections inside ONE Chilean norm by plain text (norm_id from search_laws). " +
-			"Case-insensitive literal substring over section names and content; name matches rank " +
+			"Literal substring, ignoring case, accents and line breaks, over section names and content; name matches rank " +
 			"first. Returns the section_id of every match with its size and a context snippet — " +
 			"fetch the content with get_law(section_id=...). Drill pattern: search_laws → " +
 			"find_in_norm → get_law(section_id). Faster than walking the summary TOC when you " +

@@ -12,7 +12,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +38,18 @@ const (
 // ErrNormaNotFound is returned when the requested norm id does not exist
 // in LeyChile (the API answers HTTP 500 with a "not found" body).
 var ErrNormaNotFound = errors.New("norma not found")
+
+// NoVersionError means that LeyChile has no text for the requested date,
+// usually because the norm was published later. The API answers 200 with an
+// empty body, which would read as a norm without content.
+type NoVersionError struct {
+	VersionDate string
+	Published   string
+}
+
+func (e *NoVersionError) Error() string {
+	return fmt.Sprintf("LeyChile has no text in force at %s (the norm was published on %s)", e.VersionDate, e.Published)
+}
 
 // LawClient defines the operations the MCP tools need from the BCN API.
 // Implemented by *Client; mocked by MockLawClient (mockery).
@@ -101,7 +115,9 @@ func NewClient(resources *config.Resources, logger *slog.Logger) *Client {
 // newRestyClient configures one resty client per resource: base URL,
 // timeout, count-based circuit breaker, and error logging per attempt.
 func (c *Client) newRestyClient(name string, res config.Resource) *resty.Client {
-	return resty.New().
+	client := resty.New()
+	return client.
+		SetTransport(notFoundTransport{base: client.Transport()}).
 		SetBaseURL(res.URL).
 		SetTimeout(time.Duration(res.Timeout)).
 		SetCircuitBreaker(resty.NewCircuitBreakerCount(
@@ -260,9 +276,16 @@ type Vinculacion struct {
 // content — without the content itself. SectionSizes carries per-section
 // subtree char counts for the folded TOC renderer (derived from the cached
 // norm; never serialized — the flattened structure above is the contract).
+//
+// Derogado is the state of the norm. Vigencia is the window of the returned
+// version: an end date there means that a later version replaced it.
 type NormaSummary struct {
-	TituloNorma     string             `json:"titulo_norma"`
-	Fuente          string             `json:"fuente"`
+	TituloNorma      string   `json:"titulo_norma"`
+	Fuente           string   `json:"fuente"`
+	Derogado         bool     `json:"derogado"`
+	FechaPublicacion string   `json:"fecha_publicacion"`
+	Vigencia         Vigencia `json:"vigencia"`
+
 	Materias        []string           `json:"materias"`
 	CategoriasNorma []string           `json:"categorias_norma"`
 	Resumenes       []string           `json:"resumenes"`
@@ -370,6 +393,7 @@ func (c *Client) Search(ctx context.Context, params SearchParams) (SearchRespons
 		SetRetryWaitTime(time.Duration(res.Retry.Backoff)).
 		SetRetryMaxWaitTime(time.Duration(res.Retry.MaxBackoff)).
 		SetRetryConditions(retryConditions...).
+		SetResponseBodyLimit(maxNormResponseBytes).
 		SetResult(&result).
 		Get(res.Path)
 	if err != nil {
@@ -460,10 +484,8 @@ func (c *Client) getNormaOnce(ctx context.Context, q NormaQuery, key string) (No
 		c.logger.Debug("bcn get norm cache hit", "norm_id", q.NormID, "version_date", q.VersionDate)
 		return entry.value, nil
 	}
-	if resp.StatusCode() == http.StatusInternalServerError {
-		// The API answers nonexistent ids with HTTP 500 and a "no se
-		// encuentra en nuestra Base de Datos" body.
-		return NormaFull{}, ErrNormaNotFound
+	if resp.StatusCode() == http.StatusNotFound {
+		return NormaFull{}, ErrNormaNotFound // see notFoundTransport
 	}
 	if resp.IsStatusFailure() {
 		return NormaFull{}, fmt.Errorf("get norm: unexpected status %d", resp.StatusCode())
@@ -487,6 +509,10 @@ func (c *Client) getNormaOnce(ctx context.Context, q NormaQuery, key string) (No
 	result.ConvertContent(conv)
 	c.converters.Put(conv)
 
+	if q.VersionDate != "" && !hasText(result.Html) {
+		return NormaFull{}, &NoVersionError{VersionDate: q.VersionDate, Published: result.Metadatos.FechaPublicacion}
+	}
+
 	// The API delivers metadatos.resumenes with leading indentation;
 	// sanitize it like every other text that reaches the LLM.
 	for i := range result.Metadatos.Resumenes {
@@ -497,6 +523,13 @@ func (c *Client) getNormaOnce(ctx context.Context, q NormaQuery, key string) (No
 
 	c.normas.put(key, etagEntry[NormaFull]{etag: resp.Header().Get("ETag"), value: result})
 	return result, nil
+}
+
+// hasText reports whether any block has content.
+func hasText(blocks []HtmlBlock) bool {
+	return slices.ContainsFunc(blocks, func(b HtmlBlock) bool {
+		return strings.TrimSpace(b.Markdown) != "" || hasText(b.H)
+	})
 }
 
 // readBounded reads r up to limit+1 bytes and fails if the body exceeds
@@ -548,7 +581,7 @@ func (c *Client) GetLawHistory(ctx context.Context, normID int64) ([]HistoriaGru
 	}
 
 	var result []HistoriaGrupo
-	resp, err := req.SetResult(&result).Get(res.Path)
+	resp, err := req.SetResponseBodyLimit(maxNormResponseBytes).SetResult(&result).Get(res.Path)
 
 	if resp != nil && resp.StatusCode() == http.StatusNotModified && cached {
 		c.logger.Debug("bcn law history cache hit", "norm_id", normID)
@@ -591,8 +624,13 @@ func enrichCanonicalTypes(n *NormaFull) {
 // "map" of the law, so the size is always the whole document.
 func projectSummary(n NormaFull) NormaSummary {
 	return NormaSummary{
-		TituloNorma:     n.Metadatos.TituloNorma,
-		Fuente:          n.Metadatos.Fuente,
+		TituloNorma: n.Metadatos.TituloNorma,
+		Fuente:      n.Metadatos.Fuente,
+
+		Derogado:         n.Metadatos.Derogado,
+		FechaPublicacion: n.Metadatos.FechaPublicacion,
+		Vigencia:         n.Metadatos.Vigencia,
+
 		Materias:        n.Metadatos.Materias,
 		CategoriasNorma: n.Metadatos.CategoriasNorma,
 		Resumenes:       n.Metadatos.Resumenes,

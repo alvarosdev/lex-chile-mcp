@@ -59,7 +59,7 @@ Historia legislativa de una norma: sus registros propios, las leyes que la modif
 
 ### find_in_norm
 
-Busca texto literal (subcadena, sin distinción de mayúsculas, nunca expresión regular) dentro de una sola norma. Devuelve cada coincidencia con `section_id`, tamaño y un fragmento de contexto; las coincidencias por nombre de sección se priorizan. Use el `section_id` resultante con `get_law` para leer el contenido.
+Busca texto literal (subcadena, sin distinguir mayúsculas, tildes ni saltos de línea; nunca expresión regular) dentro de una sola norma. Devuelve cada coincidencia con `section_id`, tamaño y un fragmento de contexto; las coincidencias por nombre de sección se priorizan. Use el `section_id` resultante con `get_law` para leer el contenido.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
