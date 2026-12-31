@@ -83,9 +83,19 @@ func (s *SearchLawsSuite) TestSearchDefaultsPageAndPageSize() {
 		Pagination: bcn.Pagination{TotalItems: 0, Query: "x"},
 	}, nil).Once()
 
-	res, err := s.callTool(map[string]any{"query": "x", "page": 0, "page_size": 999})
+	res, err := s.callTool(map[string]any{"query": "x", "page": 0, "page_size": 0})
 	s.Require().NoError(err)
 	s.Contains(res.Content[0].(*mcp.TextContent).Text, "0 total results")
+}
+
+func (s *SearchLawsSuite) TestSearchPageSizeAboveMaximumUsesTheMaximum() {
+	s.lawClient.EXPECT().Search(mock.Anything, bcn.SearchParams{
+		Query: "x", Page: 1, PageSize: 50,
+	}).Return(bcn.SearchResponse{Pagination: bcn.Pagination{Query: "x"}}, nil).Once()
+
+	res, err := s.callTool(map[string]any{"query": "x", "page_size": 999})
+	s.Require().NoError(err)
+	s.False(res.IsError)
 }
 
 func (s *SearchLawsSuite) TestSearchEmptyQueryFailsWithoutCallingClient() {

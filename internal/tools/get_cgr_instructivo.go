@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,6 +14,7 @@ import (
 // GetCgrInstructivoArgs carries the arguments of the get_cgr_instructivo tool.
 type GetCgrInstructivoArgs struct {
 	InstructivoID string `json:"instructivo_id" jsonschema:"instructivo id, e.g. IN23N26 or E462387N24 from search"`
+	Part          int    `json:"part,omitempty" jsonschema:"document part to read, starting at 1 (default 1); continue with part=2 when part 1 signals more parts"`
 }
 
 // GetCgrInstructivoOutput is the structured content of get_cgr_instructivo.
@@ -29,15 +29,14 @@ type GetCgrInstructivoOutput struct {
 	CharCount     int    `json:"char_count"`
 	URL           string `json:"url"`
 	PDFURL        string `json:"pdf_url"`
+	DocumentPart
 }
-
-var instructivoIDToolRe = regexp.MustCompile(`^[A-Z]{0,3}[0-9]{1,6}N[0-9]{2}$`)
 
 // RegisterGetCgrInstructivo registers the get_cgr_instructivo tool.
 func RegisterGetCgrInstructivo(srv *mcp.Server, client cgr.CgrClient) {
 	registerTool(srv, &mcp.Tool{
 		Name:        "get_cgr_instructivo",
-		Description: "Get an instructivo by its instructivo_id (from search results, e.g. IN23N26 or E462387N24). Returns metadata (materia, descriptores, caracter) and the sanitized documento_completo with char_count and HTML/PDF URLs for citation and PDF download.",
+		Description: "Get an instructivo by its instructivo_id (from search results, e.g. IN23N26 or E462387N24). Returns metadata (materia, descriptores, caracter) and the sanitized documento_completo with char_count and HTML/PDF URLs for citation and PDF download. Long documents arrive in parts: follow the range signal with part=2, part=3…",
 	}, makeGetCgrInstructivo(client))
 }
 
@@ -46,15 +45,10 @@ func makeGetCgrInstructivo(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrInstru
 		if args.InstructivoID == "" {
 			return errorResult("instructivo_id is required"), GetCgrInstructivoOutput{}, nil
 		}
-		id := strings.TrimSpace(strings.ToUpper(args.InstructivoID))
-		if len(id) > 40 {
-			return errorResult(fmt.Sprintf("invalid instructivo_id %q: too long", id)), GetCgrInstructivoOutput{}, nil
-		}
-		if strings.ContainsAny(id, "/.%?#\n\r") {
-			return errorResult(fmt.Sprintf("invalid instructivo_id %q", id)), GetCgrInstructivoOutput{}, nil
-		}
-		if !instructivoIDToolRe.MatchString(id) {
-			return errorResult(fmt.Sprintf("invalid instructivo_id %q", id)), GetCgrInstructivoOutput{}, nil
+		id := args.InstructivoID
+		part, err := checkPart(args.Part)
+		if err != nil {
+			return errorResult(err.Error()), GetCgrInstructivoOutput{}, nil
 		}
 		full, err := client.GetInstructivo(ctx, id)
 		if err != nil {
@@ -63,30 +57,36 @@ func makeGetCgrInstructivo(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrInstru
 			}
 			return errorResult(fmt.Sprintf("get cgr instructivo failed: %v", err)), GetCgrInstructivoOutput{}, nil
 		}
+		view, err := viewPart(args.InstructivoID, full.Documento, part)
+		if err != nil {
+			return errorResult(err.Error()), GetCgrInstructivoOutput{}, nil
+		}
 		output := GetCgrInstructivoOutput{
+			DocumentPart:  view.DocumentPart,
 			InstructivoID: full.InstructivoID,
 			NDictamen:     full.NDictamen,
 			FechaDoc:      full.FechaDoc,
 			Materia:       full.Materia,
 			Descriptores:  full.Descriptores,
 			Caracter:      full.Caracter,
-			Documento:     full.Documento,
+			Documento:     view.text,
 			CharCount:     full.CharCount,
 			URL:           full.URL,
 			PDFURL:        full.PDFURL,
 		}
-		if output.InstructivoID == "" {
-			output.InstructivoID = id
+		text := formatInstructivo(full, view)
+		if part > 1 {
+			text = view.continuation("Instructivo "+full.InstructivoID, "Documento Completo")
 		}
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{
-				&mcp.TextContent{Text: formatInstructivo(full)},
+				&mcp.TextContent{Text: text},
 			},
 		}, output, nil
 	}
 }
 
-func formatInstructivo(in cgr.InstructivoFull) string {
+func formatInstructivo(in cgr.InstructivoFull, view documentView) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Instructivo %s — %s (%s)\n\n", in.InstructivoID, in.NDictamen, in.FechaDoc)
 	fmt.Fprintf(&b, "**Materia:** %s\n", in.Materia)
@@ -105,11 +105,7 @@ func formatInstructivo(in cgr.InstructivoFull) string {
 		fmt.Fprintf(&b, "**Fuentes legales:** %s\n", in.FuentesLegales)
 	}
 	fmt.Fprintf(&b, "**Tamaño:** %s chars\n", humanCount(in.CharCount))
-	if in.Documento == "" {
-		b.WriteString("\n*Documento sin contenido*\n")
-	} else {
-		fmt.Fprintf(&b, "\n## Documento Completo\n\n%s\n", in.Documento)
-	}
+	b.WriteString(view.section("Documento Completo", "Documento sin contenido"))
 	b.WriteString("\n---\n**Citación:**\n")
 	fmt.Fprintf(&b, "- Visualización: %s\n", in.URL)
 	fmt.Fprintf(&b, "- Descarga PDF: %s\n", in.PDFURL)

@@ -5,64 +5,59 @@ import (
 	"testing"
 )
 
-func TestSanitize_StripsTags(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-	}{
+func TestSanitizeTexto_KeepsContentSeparated(t *testing.T) {
+	cases := []struct{ in, want string }{
 		{`<font>hello</font>`, "hello"},
 		{`<td>world</td>`, "world"},
-		{`<ul><li>PRESIDENTA</li><li>ALCALDE</li></ul>`, "PRESIDENTAALCALDE"}, // tags stripped; normalize collapses
-		{`<div><p>Ampliación</p> <b>Unidad</b></div>`, "Ampliación Unidad"},
+		{`<td>100</td><td>200</td>`, "100 200"},
+		{`<tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr>`, "a 1\nb 2"},
+		{`<ul><li>PRESIDENTA</li><li>ALCALDE</li></ul>`, "PRESIDENTA\nALCALDE"},
+		{`<p>line1</p><p>line2</p>`, "line1\n\nline2"},
+		{`uno<br>dos<br/><br>tres`, "uno\ndos\n\ntres"},
+		{`art<b>í</b>culo`, "artículo"},
+		{`<div><p>Ampliación</p> <b>Unidad</b></div>`, "Ampliación\n\nUnidad"},
 		{`plain text`, "plain text"},
-		{`<p>line1</p><p>line2</p>`, "line1line2"},
+		{"a\n\nb", "a\n\nb"},
+		// Angle brackets that are not tags are content.
+		{`multa &lt; 5 UTM y plazo &gt; 10 dias`, "multa < 5 UTM y plazo > 10 dias"},
+		{`multa < 5 UTM y plazo > 10 dias`, "multa < 5 UTM y plazo > 10 dias"},
+		{`a &lt;b&gt;c&lt;/b&gt;`, "a c"},
+		{`si x<y entonces y>x`, "si x<y entonces y>x"},
 	}
 	for _, tc := range cases {
-		got := SanitizeTexto(tc.in)
-		if got != tc.want {
+		if got := SanitizeTexto(tc.in); got != tc.want {
 			t.Errorf("SanitizeTexto(%q) = %q, want %q", tc.in, got, tc.want)
 		}
-		// also check per-type wrappers delegate correctly
-		if got2 := SanitizeContableTexto(tc.in); got2 != tc.want {
-			t.Errorf("SanitizeContableTexto(%q) = %q, want %q", tc.in, got2, tc.want)
-		}
-		if got3 := SanitizeLegislacionTexto(tc.in); got3 != tc.want {
-			t.Errorf("SanitizeLegislacionTexto(%q) = %q, want %q", tc.in, got3, tc.want)
-		}
-		if got4 := SanitizeCuentaTexto(tc.in); got4 != tc.want {
-			t.Errorf("SanitizeCuentaTexto(%q) = %q, want %q", tc.in, got4, tc.want)
-		}
 	}
-	// Destinatarios with list items should not retain tags
-	if got := SanitizeDestinatarios("<ul><li>PRESIDENTA DE LA REPÚBLICA</li></ul>"); strings.Contains(got, "<") || strings.Contains(got, ">") {
-		t.Errorf("SanitizeDestinatarios still contains tags: %q", got)
+	if got := SanitizeLinea("<ul><li>UNO</li><li>DOS\n</li></ul>"); got != "UNO DOS" {
+		t.Errorf("SanitizeLinea = %q", got)
 	}
 }
 
 func TestSanitize_StripXML(t *testing.T) {
 	raw := `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><meta name="pdf:PDFVersion" content="1.4"/><meta name="other" content="x"/></head><body><p>contenido informe</p></body></html>`
-	got := SanitizeAuditoriaContenido(raw)
+	got := SanitizeTexto(raw)
 	if strings.Contains(got, "<?xml") {
-		t.Errorf("SanitizeAuditoriaContenido still contains <?xml: %q", got)
+		t.Errorf("SanitizeTexto still contains <?xml: %q", got)
 	}
 	if strings.Contains(got, "pdf:PDFVersion") {
-		t.Errorf("SanitizeAuditoriaContenido still contains pdf:PDFVersion: %q", got)
+		t.Errorf("SanitizeTexto still contains pdf:PDFVersion: %q", got)
 	}
 	if strings.Contains(got, "<") || strings.Contains(got, ">") {
-		t.Errorf("SanitizeAuditoriaContenido still contains tags: %q", got)
+		t.Errorf("SanitizeTexto still contains tags: %q", got)
 	}
 	if !strings.Contains(got, "contenido informe") {
-		t.Errorf("SanitizeAuditoriaContenido missing expected text: %q", got)
+		t.Errorf("SanitizeTexto missing expected text: %q", got)
 	}
 
 	// Case insensitive XML header
 	raw2 := `<?XML VERSION="1.0"?><META NAME="pdf:PDFVersion" CONTENT="1.7"/>hello`
-	got2 := SanitizeAuditoriaContenido(raw2)
+	got2 := SanitizeTexto(raw2)
 	if strings.Contains(strings.ToLower(got2), "xml") && strings.Contains(got2, "?") {
 		t.Errorf("case-insensitive xml header not stripped: %q", got2)
 	}
 	if got2 != "hello" {
-		t.Errorf("SanitizeAuditoriaContenido(%q) = %q, want %q", raw2, got2, "hello")
+		t.Errorf("SanitizeTexto(%q) = %q, want %q", raw2, got2, "hello")
 	}
 
 	// SanitizeTexto should also strip generic tags but not specifically handle xml header as distinct step
@@ -140,47 +135,5 @@ func TestNormalize_ControlChars(t *testing.T) {
 	// spacesToNormalize: ensp, emsp should become plain space
 	if got := SanitizeTexto("a\u2002b\u2003c"); got != "a b c" {
 		t.Errorf("ensp/emsp not normalized: %q", got)
-	}
-}
-
-func TestSanitizeTruncateWithNotice(t *testing.T) {
-	s := "abcdefghij"
-	if got, truncated := truncateWithNotice(s, 5); !truncated || got != "abcde... [truncado, ver PDF oficial]" {
-		t.Errorf("truncateWithNotice not truncating correctly: got %q truncated=%v", got, truncated)
-	}
-	if got, truncated := truncateWithNotice(s, 10); truncated || got != s {
-		t.Errorf("truncateWithNotice should not truncate at limit: got %q truncated=%v", got, truncated)
-	}
-	if got, truncated := truncateWithNotice(s, 20); truncated || got != s {
-		t.Errorf("truncateWithNotice should not truncate when limit > len: got %q truncated=%v", got, truncated)
-	}
-	// rune-aware: emoji counts as one rune
-	emoji := "😀😀😀😀😀"
-	if got, truncated := truncateWithNotice(emoji, 3); !truncated || got != "😀😀😀... [truncado, ver PDF oficial]" {
-		t.Errorf("truncateWithNotice rune handling failed: got %q", got)
-	}
-}
-
-func TestSanitize_PerTypeWrappers(t *testing.T) {
-	raw := `<p>&nbsp;Hola&nbsp;mundo</p>`
-	want := "Hola mundo"
-	wrappers := []struct {
-		name string
-		fn   func(string) string
-	}{
-		{"SanitizeContableParte", SanitizeContableParte},
-		{"SanitizeParte", SanitizeParte},
-		{"SanitizeDestinatarios", SanitizeDestinatarios},
-		{"SanitizeLegislacionMaterias", SanitizeLegislacionMaterias},
-		{"SanitizeConsolidadoResena", SanitizeConsolidadoResena},
-		{"SanitizeConsolidadoContenido", SanitizeConsolidadoContenido},
-		{"SanitizeAuditoriaObjetivo", SanitizeAuditoriaObjetivo},
-		{"SanitizeAuditoriaConclusiones", SanitizeAuditoriaConclusiones},
-		{"SanitizeInstructivoDocumento", SanitizeInstructivoDocumento},
-	}
-	for _, w := range wrappers {
-		if got := w.fn(raw); got != want {
-			t.Errorf("%s(%q) = %q, want %q", w.name, raw, got, want)
-		}
 	}
 }

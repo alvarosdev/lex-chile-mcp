@@ -7,7 +7,8 @@ Documento técnico de referencia. Describe las 15 herramientas MCP que expone el
 - **Identificadores**: cada buscador devuelve los identificadores que usan las herramientas de consulta (`get_*`). Nunca invente identificadores: obténgalos siempre del resultado de una búsqueda.
 - **Respuestas dobles**: toda herramienta devuelve contenido de texto legible para el modelo **y** un `structuredContent` tipado con los mismos datos; el texto es una vista de los datos estructurados, sin divergencia.
 - **Citas**: cite siempre los campos `url` y `pdf_url` (o `documento_cic_pdf_web` en consolidados) que acompañan a cada resultado de CGR, y verifique el contenido contra el documento oficial.
-- **Pacing**: deje 3-4 segundos entre llamadas consecutivas hacia `contraloria.cl`. Los servicios consultados son públicos: evite saturarlos.
+- **Pacing**: el servidor envía a `contraloria.cl` una petición cada 3 segundos como máximo, compartida entre todos los clientes. Las llamadas simultáneas esperan su turno; si la espera es excesiva, la respuesta pide reintentar más tarde.
+- **Vigencia de los datos**: las búsquedas de Contraloría se guardan 5 minutos y los documentos y conteos, 10. Las normas de BCN se revalidan con la fuente.
 
 ---
 
@@ -59,7 +60,7 @@ Historia legislativa de una norma: sus registros propios, las leyes que la modif
 
 ### find_in_norm
 
-Busca texto literal (subcadena, sin distinción de mayúsculas, nunca expresión regular) dentro de una sola norma. Devuelve cada coincidencia con `section_id`, tamaño y un fragmento de contexto; las coincidencias por nombre de sección se priorizan. Use el `section_id` resultante con `get_law` para leer el contenido.
+Busca texto literal (subcadena, sin distinguir mayúsculas, tildes ni saltos de línea; nunca expresión regular) dentro de una sola norma. Devuelve cada coincidencia con `section_id`, tamaño y un fragmento de contexto; las coincidencias por nombre de sección se priorizan. Use el `section_id` resultante con `get_law` para leer el contenido.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
@@ -79,7 +80,7 @@ Las fuentes disponibles vía `source` en `search_cgr`:
 | `instructivos` | Instructivos generales | `IN23N26`, `E462387N24` |
 | `contable` | Oficios contables (NICSP, donaciones, EEFF) | `E080961`, `OFE0809612600` |
 | `auditoria` | Informes finales de fiscalización | `371/2026`, `371N26` |
-| `legislacion` | Toma de razón (AFECTO) | `RZA005691400`, `FRA000012000` |
+| `legislacion` | Toma de razón (AFECTO) | `RZA005691400`, `LEN152676316` |
 | `cuentas` | Sentencias del Juzgado de Cuentas | `2982331` (numérico) |
 | `consolidados` | Consolidados CIC | `CIC21/2026` |
 | `web` | Contexto web (no es jurisprudencia) | — |
@@ -96,6 +97,10 @@ Búsqueda general multi-fuente en Contraloría.
 | `exact_search` | bool | No | Coincidencia exacta (por defecto `false`). |
 | `order` | string | No | `date` (más nuevos), `dateasc` (más antiguos), `score` (relevancia). |
 | `page` | int | No | Página `1..500`, 20 resultados por página. |
+
+Cada resultado indica su tipo en `source`, así que con `source="todos"` puede elegir la ficha que corresponde. Las páginas `web` no tienen ficha: cite su URL. Si algún resultado de la página no se pudo leer, la respuesta informa cuántos (`skipped`).
+
+Las fichas `get_cgr_*` devuelven solo el documento cuyo identificador coincide con el pedido; nunca otro que lo mencione.
 
 Sugerencia: con más de 500 resultados, use `order="score"` en lugar de paginar por fecha.
 
@@ -119,46 +124,52 @@ Ficha de un instructivo general: materia, descriptores, carácter y `documento_c
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `instructivo_id` | string | Sí | Por ejemplo `IN23N26` o `E462387N24`. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### get_cgr_contable
 
-Ficha de un oficio contable: número, normativa contable, tipo, parte, destinatarios, origen, fecha y texto saneado.
+Ficha de un oficio contable: número, normativa contable, tipo, parte, destinatarios, origen, fecha, texto saneado y enlaces HTML/PDF.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `contable_id` | string | Sí | Por ejemplo `E080961` o `OFE0809612600`. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### get_cgr_auditoria
 
-Ficha de un informe final de auditoría: número, nombre, tipo, objetivo, conclusiones, universo, muestra, destinatarios, servicio, unidad CGR y fecha. El campo `contenido_pdf` se trunca a 30 000 caracteres cuando es mayor; la respuesta lo indica (`truncated`) junto con el enlace al PDF oficial para la lectura íntegra.
+Ficha de un informe final de auditoría: número, nombre, tipo, objetivo, conclusiones, universo, muestra, destinatarios, servicio, unidad CGR y fecha. `truncated` indica que quedan partes por leer.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
-| `auditoria_id` | string | Sí | Por ejemplo `371/2026` o `371N26`. |
+| `auditoria_id` | string | Sí | Por ejemplo `371/2026` o `371N26`. Distintas auditorías pueden compartir número: en ese caso la respuesta lista las opciones (`371/2019@<clave>`) y debe repetir la llamada con una de ellas. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### get_cgr_consolidado
 
-Ficha de un consolidado CIC: número, nombre, tipo, reseña, fecha, unidad CGR, sector y `contenido_extraido` (también truncado a 30 000 caracteres cuando corresponde), con enlace al documento oficial.
+Ficha de un consolidado CIC: número, nombre, tipo, reseña, fecha, unidad CGR, sector y `contenido_extraido`, con enlace al documento oficial.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `consolidado_id` | string | Sí | Por ejemplo `CIC21/2026`. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### get_cgr_cuenta
 
-Ficha de una sentencia del Juzgado de Cuentas: número de sentencia y de expediente, texto saneado, fechas y enlaces PDF.
+Ficha de una sentencia del Juzgado de Cuentas: número de sentencia y de expediente, texto saneado, fechas de sentencia y expediente, y enlaces PDF.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
 | `cuenta_id` | string | Sí | Identificador numérico, por ejemplo `2982331`. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### get_cgr_legislacion
 
-Ficha de un registro de legislación (toma de razón): tipo, número, organismo, materias, texto saneado, fecha y carácter.
+Ficha de un registro de legislación (toma de razón): tipo, número, organismo, materias, texto saneado, carácter, normas asociadas, fechas (documento, promulgación y publicación) y enlaces HTML/PDF.
 
 | Parámetro | Tipo | Requerido | Descripción |
 |---|---|---|---|
-| `legislacion_id` | string | Sí | Por ejemplo `RZA005691400` o `FRA000012000`. |
+| `legislacion_id` | string | Sí | Por ejemplo `RZA005691400` o `LEN152676316`. |
+| `part` | int | No | Parte del documento, desde 1 (por defecto `1`). |
 
 ### count_cgr_jurisprudencia
 
@@ -206,6 +217,6 @@ El servidor registra 16 guías que enseñan al modelo el flujo de trabajo paso a
 ## Límites y buenas prácticas
 
 - **Presupuesto de salida**: `get_law` degrada a mapa navegable cuando la norma excede el presupuesto; recorte por `section_id` en lugar de reintentar.
-- **Truncamientos**: `get_cgr_auditoria` y `get_cgr_consolidado` truncan el contenido a 30 000 caracteres; `get_cgr_dictamen` pagina por ~100 000 caracteres con el parámetro `part`. Use siempre los enlaces PDF oficiales para la lectura completa.
-- **Pacing**: 3-4 segundos entre llamadas a `contraloria.cl`; no ejecute reintentos en bucle ante fallos por carga.
+- **Documentos largos**: todas las fichas `get_cgr_*` se entregan en partes de ~100 000 caracteres con el parámetro `part`; ninguna corta el texto sin avisar.
+- **Pacing**: el servidor espacia las llamadas a `contraloria.cl`; no ejecute reintentos en bucle ante fallos por carga.
 - **Verificación**: todo dato debe contrastarse contra el texto retornado por las herramientas y, para efectos formales, contra la fuente oficial (bcn.cl / contraloria.cl). Nunca cite artículos ni identificadores que no aparezcan en una respuesta.

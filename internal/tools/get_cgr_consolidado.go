@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,6 +14,7 @@ import (
 // GetCgrConsolidadoArgs carries the arguments of the get_cgr_consolidado tool.
 type GetCgrConsolidadoArgs struct {
 	ConsolidadoID string `json:"consolidado_id" jsonschema:"consolidado id e.g. CIC21/2026"`
+	Part          int    `json:"part,omitempty" jsonschema:"document part to read, starting at 1 (default 1); continue with part=2 when part 1 signals more parts"`
 }
 
 // GetCgrConsolidadoOutput is the structured content of get_cgr_consolidado.
@@ -30,15 +30,14 @@ type GetCgrConsolidadoOutput struct {
 	Sector            string `json:"sector"`
 	PDFURL            string `json:"pdf_url"`
 	CharCount         int    `json:"char_count"`
+	DocumentPart
 }
-
-var consolidadoToolIDRe = regexp.MustCompile(`^CIC[0-9]{1,4}/[0-9]{4}$`)
 
 // RegisterGetCgrConsolidado registers the get_cgr_consolidado tool.
 func RegisterGetCgrConsolidado(srv *mcp.Server, client cgr.CgrClient) {
 	registerTool(srv, &mcp.Tool{
 		Name:        "get_cgr_consolidado",
-		Description: "Get a Contraloría consolidado CIC by its consolidado_id (e.g. CIC21/2026). Returns metadata (número, nombre, tipo, reseña, fecha_documento, unidad_cgr, sector) and sanitized contenido_extraido with char_count and PDF URL.",
+		Description: "Get a Contraloría consolidado CIC by its consolidado_id (e.g. CIC21/2026). Returns metadata (número, nombre, tipo, reseña, fecha_documento, unidad_cgr, sector) and sanitized contenido_extraido with char_count and PDF URL. Long documents arrive in parts: follow the range signal with part=2, part=3…",
 	}, makeGetCgrConsolidado(client))
 }
 
@@ -48,24 +47,9 @@ func makeGetCgrConsolidado(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrConsol
 		if trimmed == "" {
 			return errorResult("consolidado_id is required"), GetCgrConsolidadoOutput{}, nil
 		}
-		trimmed = strings.ToUpper(trimmed)
-		if len(trimmed) > 20 {
-			return errorResult(fmt.Sprintf("invalid consolidado_id %q: too long (max 20)", trimmed)), GetCgrConsolidadoOutput{}, nil
-		}
-		if strings.ContainsAny(trimmed, ".%?#\n\r\x00") {
-			return errorResult(fmt.Sprintf("invalid consolidado_id %q", trimmed)), GetCgrConsolidadoOutput{}, nil
-		}
-		if strings.Contains(trimmed, "..") || strings.Contains(trimmed, "//") || strings.Contains(trimmed, "%") {
-			return errorResult(fmt.Sprintf("invalid consolidado_id %q", trimmed)), GetCgrConsolidadoOutput{}, nil
-		}
-		// Reject control chars
-		for _, r := range trimmed {
-			if r < 0x20 && r != '\t' && r != '\n' {
-				return errorResult(fmt.Sprintf("invalid consolidado_id %q", trimmed)), GetCgrConsolidadoOutput{}, nil
-			}
-		}
-		if !consolidadoToolIDRe.MatchString(trimmed) {
-			return errorResult(fmt.Sprintf("invalid consolidado_id %q", trimmed)), GetCgrConsolidadoOutput{}, nil
+		part, err := checkPart(args.Part)
+		if err != nil {
+			return errorResult(err.Error()), GetCgrConsolidadoOutput{}, nil
 		}
 		full, err := client.GetConsolidado(ctx, trimmed)
 		if err != nil {
@@ -78,28 +62,37 @@ func makeGetCgrConsolidado(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrConsol
 		if consolidadoID == "" {
 			consolidadoID = trimmed
 		}
+		view, err := viewPart(args.ConsolidadoID, full.ContenidoExtraido, part)
+		if err != nil {
+			return errorResult(err.Error()), GetCgrConsolidadoOutput{}, nil
+		}
 		output := GetCgrConsolidadoOutput{
+			DocumentPart:      view.DocumentPart,
 			ConsolidadoID:     consolidadoID,
 			Numero:            full.Numero,
 			Nombre:            full.Nombre,
 			Tipo:              full.Tipo,
 			Resena:            full.Resena,
-			ContenidoExtraido: full.ContenidoExtraido,
+			ContenidoExtraido: view.text,
 			FechaDoc:          full.FechaDoc,
 			UnidadCgr:         full.UnidadCgr,
-			Sector:            "",
+			Sector:            full.Sector,
 			PDFURL:            full.PDFWeb,
 			CharCount:         full.CharCount,
 		}
+		text := formatConsolidado(full, view)
+		if part > 1 {
+			text = view.continuation("Consolidado "+full.Numero, "Contenido Extraído")
+		}
 		return &mcp.CallToolResult{
 			Content: []mcp.Content{
-				&mcp.TextContent{Text: formatConsolidado(full)},
+				&mcp.TextContent{Text: text},
 			},
 		}, output, nil
 	}
 }
 
-func formatConsolidado(c cgr.ConsolidadoFull) string {
+func formatConsolidado(c cgr.ConsolidadoFull, view documentView) string {
 	var b strings.Builder
 	id := c.Numero
 	fmt.Fprintf(&b, "# Consolidado %s", id)
@@ -116,6 +109,9 @@ func formatConsolidado(c cgr.ConsolidadoFull) string {
 	if c.Tipo != "" {
 		fmt.Fprintf(&b, "**Tipo:** %s\n", c.Tipo)
 	}
+	if c.Sector != "" {
+		fmt.Fprintf(&b, "**Sector:** %s\n", c.Sector)
+	}
 	if c.UnidadCgr != "" {
 		fmt.Fprintf(&b, "**Unidad CGR:** %s\n", c.UnidadCgr)
 	}
@@ -126,11 +122,7 @@ func formatConsolidado(c cgr.ConsolidadoFull) string {
 	if c.Resena != "" {
 		fmt.Fprintf(&b, "\n## Reseña\n\n%s\n", c.Resena)
 	}
-	if c.ContenidoExtraido == "" {
-		b.WriteString("\n*Contenido sin texto extraído*\n")
-	} else {
-		fmt.Fprintf(&b, "\n## Contenido Extraído\n\n%s\n", c.ContenidoExtraido)
-	}
+	b.WriteString(view.section("Contenido Extraído", "Contenido sin texto extraído"))
 	if c.PDFWeb != "" {
 		b.WriteString("\n---\n**PDF:**\n")
 		fmt.Fprintf(&b, "- Descarga PDF: %s\n", c.PDFWeb)

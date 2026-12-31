@@ -83,3 +83,14 @@ La ficha DEBE usar el resource `cgr_search` (mismo que búsqueda) con timeout 10
 #### Scenario: Retry en ficha
 - **WHEN** el servicio responde timeout en el primer intento de `get_cgr_dictamen`
 - **THEN** el cliente reintenta una vez y retorna éxito si el segundo intento responde 200
+
+### Requirement: La ficha corresponde al identificador pedido
+Toda herramienta `get_cgr_*` DEBE devolver solo un documento que lleve el identificador pedido, y NO DEBE devolver otro que únicamente lo mencione. Si varios documentos comparten el identificador, DEBE listar las opciones en vez de elegir una.
+
+#### Scenario: Otro documento menciona el identificador
+- **WHEN** un cliente pide la auditoría `371/2026` y Contraloría lista primero la `668/2026`, que la menciona
+- **THEN** la respuesta es la auditoría `371/2026`
+
+#### Scenario: Identificador compartido
+- **WHEN** un cliente pide `371/2019` y existen varias auditorías con ese número
+- **THEN** la respuesta es un error que lista `371/2019@<clave>` de cada una

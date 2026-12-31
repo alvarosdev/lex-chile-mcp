@@ -32,6 +32,9 @@ type Resource struct {
 	Timeout        Duration       `yaml:"timeout"`
 	Retry          Retry          `yaml:"retry"`
 	CircuitBreaker CircuitBreaker `yaml:"circuit_breaker"`
+	// MinInterval is the minimum time between requests, retries included.
+	// Resources of the same service share it. Optional.
+	MinInterval Duration `yaml:"min_interval"`
 }
 
 // Retry configures the retry behavior for a resource (count-based).
@@ -125,6 +128,9 @@ func (r *Resource) validate() error {
 	}
 	if r.Timeout <= 0 {
 		return fmt.Errorf("timeout must be > 0")
+	}
+	if r.MinInterval < 0 {
+		return fmt.Errorf("min_interval must be >= 0")
 	}
 	if r.Retry.Attempts < 1 {
 		return fmt.Errorf("retry.attempts must be >= 1")

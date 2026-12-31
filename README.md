@@ -51,7 +51,7 @@ La referencia completa de herramientas está en [TOOLS.md](TOOLS.md).
 
 ## Precauciones de uso
 
-- **Servicios públicos**: las consultas llegan a bcn.cl y contraloria.cl. Deje 3-4 segundos entre llamadas a Contraloría y evite búsquedas masivas o reintentos en bucle; el objetivo es no saturar servicios gratuitos de uso público.
+- **Servicios públicos**: las consultas llegan a bcn.cl y contraloria.cl. El servidor espacia las suyas a Contraloría (una cada 3 segundos, reintentos incluidos), así que varias seguidas tardan más. Evite búsquedas masivas o reintentos en bucle; el objetivo es no saturar servicios gratuitos de uso público.
 - **Volumen de datos**: las normas pueden tener cientos de miles de caracteres y algunos informes de auditoría son extensos. El servidor trunca contenidos muy grandes (con el enlace al PDF oficial) y degrada las normas enormes a un mapa navegable; prefiera resúmenes y lecturas por sección antes que documentos completos.
 - **Orientación, no asesoría**: todo resultado es referencial. Confirme el texto vigente y su interpretación con un profesional y en las fuentes oficiales.
 
@@ -81,7 +81,7 @@ Compare la Ley 20.000 entre 2015 y 2020
 
 ```bash
 podman pull ghcr.io/alvarosdev/lex-chile-mcp:latest
-podman run -d --name lex-chile-mcp -p 8000:8000 ghcr.io/alvarosdev/lex-chile-mcp:latest
+podman run -d --name lex-chile-mcp -p 127.0.0.1:8000:8000 ghcr.io/alvarosdev/lex-chile-mcp:latest
 curl http://localhost:8000/health   # {"status":"healthy"}
 ```
 

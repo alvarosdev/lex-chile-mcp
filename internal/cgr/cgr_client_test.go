@@ -134,29 +134,24 @@ func (s *CgrClientSuite) TestSearch_RetryOn5xx() {
 }
 func (s *CgrClientSuite) TestGetDictamen_Success() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// GetDictamen uses POST /search with exact_search
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		s.Equal(true, body["exact_search"])
+		s.Equal("E179593N25", body["search"])
+		// The fixture lists OF80660N26 first: the getter must skip it.
 		data, _ := os.ReadFile(filepath.Join("testdata", "search_response.json"))
-		// Wrap to return single hit for Get: filter to first hit
-		var wire cgrSearchResponse
-		_ = json.Unmarshal(data, &wire)
-		wire.Hits.Total.Value = 1
-		wire.Hits.Hits = wire.Hits.Hits[:1]
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(wire)
+		_, _ = w.Write(data)
 	}))
 	defer server.Close()
 
 	client := NewClient(s.testResources(server.URL), s.logger())
 	full, err := client.GetDictamen(context.Background(), "E179593N25")
 	s.Require().NoError(err)
-	s.Equal("OF80660N26", full.DictamenID) // first hit in fixture is OF80660
+	s.Equal("E179593N25", full.DictamenID)
 	s.NotEmpty(full.Documento)
 	s.Greater(full.CharCount, 0)
-	s.Contains(full.URL, "OF80660N26/html")
-	s.Contains(full.PDFURL, "OF80660N26/pdf")
+	s.Contains(full.URL, "E179593N25/html")
+	s.Contains(full.PDFURL, "E179593N25/pdf")
 }
 
 func (s *CgrClientSuite) TestGetDictamen_NotFound() {
@@ -204,12 +199,7 @@ func (s *CgrClientSuite) TestSingleflight_Coalescing() {
 		atomic.AddInt32(&calls, 1)
 		time.Sleep(50 * time.Millisecond)
 		data, _ := os.ReadFile(filepath.Join("testdata", "search_response.json"))
-		var wire cgrSearchResponse
-		_ = json.Unmarshal(data, &wire)
-		wire.Hits.Total.Value = 1
-		wire.Hits.Hits = wire.Hits.Hits[:1]
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(wire)
+		_, _ = w.Write(data)
 	}))
 	defer server.Close()
 
@@ -231,14 +221,6 @@ func (s *CgrClientSuite) TestSingleflight_Coalescing() {
 	s.Equal(int32(1), atomic.LoadInt32(&calls), "singleflight should coalesce to 1 call")
 }
 
-func (s *CgrClientSuite) TestLRU_Eviction() {
-	cache := newLRUCache[int]()
-	for i := range cacheMax + 5 {
-		cache.put(string(rune('a'+i%26))+string(rune('0'+i%10)), i)
-	}
-	_, ok := cache.get("a0")
-	s.False(ok)
-}
 func (s *CgrClientSuite) TestSearch_InvalidSource_NoNetwork() {
 	var hit bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

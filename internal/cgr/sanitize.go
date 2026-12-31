@@ -6,148 +6,48 @@ import (
 	"strings"
 )
 
-// SanitizeDocumento cleans the documento_completo field of dictamen
-// responses: decodes HTML entities and normalizes whitespace. Returns
-// LLM-readable plain text. Duplicated normalize logic from bcn to keep
-// cgr decoupled.
-func SanitizeDocumento(raw string) string {
-	s := html.UnescapeString(raw)
-	s = resumenTagRe.ReplaceAllString(s, "")
-	return normalize(s)
-}
-
-// SanitizeMateria cleans the materia field of search results.
-func SanitizeMateria(raw string) string {
-	s := html.UnescapeString(raw)
-	return normalize(s)
-}
-
-// SanitizeTexto is the generic CGR text sanitizer: decodes HTML entities,
-// strips any HTML/XML tags, and normalizes whitespace. All per-type
-// sanitizers delegate here unless they need extra steps (e.g. XML header).
+// SanitizeTexto turns any CGR text field into readable plain text: removes
+// HTML tags, decodes entities and normalizes whitespace. Table cells, lines
+// and paragraphs stay separated ("100</td><td>200" is not "100200").
+//
+// Tags are removed before and after decoding, because CGR also sends encoded
+// tags. Only real HTML tags are removed: "< 5 UTM y plazo >" is content.
 func SanitizeTexto(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
+	s := markTags(raw)
+	s = markTags(html.UnescapeString(s))
+	return normalize(breaksRe.ReplaceAllStringFunc(s, resolveBreaks))
 }
 
-// SanitizeAuditoriaContenido cleans auditoria contenido_pdf which is an
-// XML-extracted dump prefixed with <?xml ...> and <meta name="pdf:PDFVersion" ...>.
-// It decodes entities, strips the XML header/meta, strips remaining tags, and normalizes.
-func SanitizeAuditoriaContenido(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripXMLHeader(s)
-	s = stripTags(s)
-	return normalize(s)
+// SanitizeLinea is SanitizeTexto for fields shown in one line.
+func SanitizeLinea(raw string) string {
+	return strings.Join(strings.Fields(SanitizeTexto(raw)), " ")
 }
 
-// --- Per-type named wrappers (keep for clarity and testability) ---
-
-// SanitizeContableTexto cleans contable _source.texto.
-func SanitizeContableTexto(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
+// markTags replaces each tag with the separation it implies.
+func markTags(s string) string {
+	return tagRe.ReplaceAllStringFunc(s, func(tag string) string {
+		name := strings.ToLower(tagRe.FindStringSubmatch(tag)[1])
+		switch name {
+		case "td", "th":
+			return " "
+		case "br":
+			return string(lineMark)
+		case "p", "h1", "h2", "h3", "h4", "h5", "h6", "table":
+			return string(paragraphMark)
+		case "div", "tr", "li", "ul", "ol", "hr", "blockquote", "center", "title", "body":
+			return string(blockMark)
+		}
+		return ""
+	})
 }
 
-// SanitizeContableParte cleans contable _source.parte.
-func SanitizeContableParte(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// SanitizeParte is a generic alias for parte fields.
-func SanitizeParte(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// SanitizeDestinatarios cleans destinatarios fields (may contain <ul><li>).
-func SanitizeDestinatarios(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// SanitizeLegislacionTexto cleans legislacion _source.texto_ .
-func SanitizeLegislacionTexto(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// SanitizeLegislacionMaterias cleans legislacion materias.
-func SanitizeLegislacionMaterias(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// SanitizeConsolidadoResena cleans consolidados resena.
-func SanitizeConsolidadoResena(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// SanitizeConsolidadoContenido cleans consolidados contenido_extraido.
-func SanitizeConsolidadoContenido(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// SanitizeCuentaTexto cleans cuentas _source.texto.
-func SanitizeCuentaTexto(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// SanitizeAuditoriaObjetivo cleans auditoria objetivo.
-func SanitizeAuditoriaObjetivo(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// SanitizeAuditoriaConclusiones cleans auditoria conclusiones.
-func SanitizeAuditoriaConclusiones(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// SanitizeInstructivoDocumento cleans instructivo documento_completo.
-func SanitizeInstructivoDocumento(raw string) string {
-	s := html.UnescapeString(raw)
-	s = stripTags(s)
-	return normalize(s)
-}
-
-// stripTags removes any HTML/XML tags using the centralized tagRe.
-func stripTags(s string) string {
-	return tagRe.ReplaceAllString(s, "")
-}
-
-// stripXMLHeader removes the XML prolog and pdf:PDFVersion meta tag that
-// prefix auditoria contenido_pdf dumps.
-func stripXMLHeader(s string) string {
-	s = xmlHeaderRe.ReplaceAllString(s, "")
-	s = pdfMetaRe.ReplaceAllString(s, "")
-	return s
-}
-
-// truncateWithNotice truncates s to limit runes and appends a truncation
-// notice. Returns the (possibly truncated) string and whether truncation occurred.
-func truncateWithNotice(s string, limit int) (string, bool) {
-	runes := []rune(s)
-	if len(runes) > limit {
-		return string(runes[:limit]) + "... [truncado, ver PDF oficial]", true
+// resolveBreaks merges a run of marks into one line break or one paragraph
+// break, so nested closing and opening tags do not pile up blank lines.
+func resolveBreaks(run string) string {
+	if strings.ContainsRune(run, paragraphMark) || strings.Count(run, string(lineMark)) > 1 {
+		return "\n\n"
 	}
-	return s, false
+	return "\n"
 }
 
 // normalize is the single-pass state machine that strips the garbage defined

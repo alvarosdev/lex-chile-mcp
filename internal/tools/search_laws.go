@@ -60,9 +60,10 @@ func makeSearchLaws(client bcn.LawClient) mcp.ToolHandlerFor[SearchLawsArgs, Sea
 		if args.Page < 1 {
 			args.Page = 1
 		}
-		if args.PageSize < 1 || args.PageSize > 50 {
+		if args.PageSize < 1 {
 			args.PageSize = 10
 		}
+		args.PageSize = min(args.PageSize, 50)
 
 		result, err := client.Search(ctx, bcn.SearchParams{
 			Query:    args.Query,

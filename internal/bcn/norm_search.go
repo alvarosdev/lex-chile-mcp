@@ -26,8 +26,8 @@ type NormaSearchResult struct {
 	Walked  int
 }
 
-// SearchNorma searches inside one norm for a plain-text query: case-
-// insensitive substring over two surfaces — section names (whitespace
+// SearchNorma searches inside one norm for a plain-text query: a substring
+// that ignores case, accents and line breaks (see fold), over two surfaces — section names (whitespace
 // collapsed) and the content markdown of each section's subtree — with
 // name matches ranked above content matches, document order within each
 // group. The query is LITERAL text: never a regular expression. Executes
@@ -52,13 +52,14 @@ func (c *Client) SearchNorma(ctx context.Context, q NormaQuery, query string) (N
 // every subtree (quadratic string building on meganorms) while matching
 // exactly the text the agent reads in the bodies.
 func searchNorma(norma NormaFull, query string) NormaSearchResult {
-	q := strings.ToLower(collapseQuerySpaces(query))
+	q := fold(query)
 	if q == "" {
 		return NormaSearchResult{}
 	}
 
 	sizes := ContentSizes(norma.Html)
 	blocks := indexBlocksByID(norma.Html)
+	folded := make(map[*HtmlBlock]string)
 
 	result := NormaSearchResult{Matches: []NormaMatch{}}
 	var nameMatches, contentMatches []NormaMatch
@@ -76,11 +77,11 @@ func searchNorma(norma NormaFull, query string) NormaSearchResult {
 				ArticleCount: countArticlesInPart(part),
 			}
 
-			if strings.Contains(strings.ToLower(match.Name), q) {
+			if strings.Contains(fold(match.Name), q) {
 				nameMatches = append(nameMatches, match)
 			} else if block, ok := blocks[part.I]; ok {
-				if piece, idx, found := firstContaining(block, q); found {
-					match.Snippet = snippetAround(piece, idx, utf8.RuneCountInString(q))
+				if piece, from, to, found := firstContaining(block, q, folded); found {
+					match.Snippet = snippetAround(piece, from, to-from)
 					contentMatches = append(contentMatches, match)
 				}
 			}
@@ -95,13 +96,6 @@ func searchNorma(norma NormaFull, query string) NormaSearchResult {
 	result.Matches = append(result.Matches, nameMatches...)
 	result.Matches = append(result.Matches, contentMatches...)
 	return result
-}
-
-// collapseQuerySpaces normalizes a query the same way section names are
-// normalized for matching (wide gaps collapse; "Título VII  DE LA" must
-// match "Título VII      DE LA FILIACIÓN").
-func collapseQuerySpaces(s string) string {
-	return strings.Join(strings.Fields(s), " ")
 }
 
 // indexBlocksByID indexes every html block (recursively) by its id — the
@@ -119,28 +113,27 @@ func indexBlocksByID(blocks []HtmlBlock) map[int64]*HtmlBlock {
 	return index
 }
 
-// firstContaining returns the first (pre-order) markdown piece of the
-// block subtree that contains the lowercased query, with the occurrence
-// index inside that piece, counted in runes. Containment is case-insensitive: the piece is
-// lowered once per candidate piece.
-func firstContaining(block *HtmlBlock, q string) (piece string, idx int, found bool) {
-	var walk func(b *HtmlBlock) bool
-	walk = func(b *HtmlBlock) bool {
-		lower := strings.ToLower(b.Markdown)
-		if i := strings.Index(lower, q); i >= 0 {
-			// Lowercasing keeps the number of runes, but not of bytes.
-			piece, idx, found = b.Markdown, utf8.RuneCountInString(lower[:i]), true
-			return true
-		}
-		for i := range b.H {
-			if walk(&b.H[i]) {
-				return true
-			}
-		}
-		return false
+// firstContaining returns the first (pre-order) markdown piece of the block
+// subtree that contains the folded query, with the rune range of the
+// occurrence inside that piece. A container and its children visit the same
+// pieces, so folded keeps the prepared text of each one.
+func firstContaining(block *HtmlBlock, q string, folded map[*HtmlBlock]string) (piece string, from, to int, found bool) {
+	text, ok := folded[block]
+	if !ok {
+		text = fold(block.Markdown)
+		folded[block] = text
 	}
-	walk(block)
-	return piece, idx, found
+	if i := strings.Index(text, q); i >= 0 {
+		start := utf8.RuneCountInString(text[:i])
+		from, to = unfoldRange(block.Markdown, start, start+utf8.RuneCountInString(q))
+		return block.Markdown, from, to, true
+	}
+	for i := range block.H {
+		if piece, from, to, found = firstContaining(&block.H[i], q, folded); found {
+			return piece, from, to, true
+		}
+	}
+	return "", 0, 0, false
 }
 
 // Snippet window: ~200 chars around the first occurrence, rounded
