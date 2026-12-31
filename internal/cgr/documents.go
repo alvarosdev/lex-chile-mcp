@@ -338,10 +338,6 @@ var auditoriaDocument = document[cgrAuditoriaSource, AuditoriaFull]{
 		s := h.Source
 		numero := firstNonEmpty(s.Numero, s.NumeroAlt)
 		contenido := SanitizeTexto(s.ContenidoPDF)
-		total := len([]rune(contenido))
-		if total > 30000 {
-			contenido = string([]rune(contenido)[:30000]) + "\n\n[contenido truncado, ver PDF oficial]"
-		}
 		return AuditoriaFull{
 			AuditoriaSummary: AuditoriaSummary{
 				DocID:     firstNonEmpty(numero, h.ID, s.DocID),
@@ -359,7 +355,7 @@ var auditoriaDocument = document[cgrAuditoriaSource, AuditoriaFull]{
 			Servicio:      SanitizeLinea(s.Servicio),
 			Destinatarios: SanitizeTexto(s.Destinatarios),
 			ContenidoPDF:  contenido,
-			CharCount:     total,
+			CharCount:     len([]rune(contenido)),
 		}
 	},
 }
