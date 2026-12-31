@@ -48,7 +48,7 @@ prompts:
   check_law_validity: |
     Check whether norm {{.norm_id}} is in force{{if .date}} as of {{.date}}{{end}}.{{if .lang}} Respond in {{.lang}}.{{else}} Respond in the user's language (default Spanish).{{end}}
 
-    MCP is the source of truth. Call {{.tool_get_law_summary}}(norm_id={{.norm_id}}{{if .date}}, version_date={{.date}}{{end}}). Report: in force / derogated / in force at the given date, based on the derogated flag and the validity window. Distinguish "vigente", "derogada" and "vigente a la fecha". Verify against the actual returned metadata.
+    MCP is the source of truth. Call {{.tool_get_law_summary}}(norm_id={{.norm_id}}{{if .date}}, version_date={{.date}}{{end}}). Report: in force / derogated / in force at the given date, based on the derogated flag (derogado) and the window of the returned version (vigencia). An end date in vigencia means that a later version replaced that text, not that the norm was derogated. A start date in the future means that the text is not in force yet. Distinguish "vigente", "derogada" and "vigente a la fecha". Verify against the actual returned metadata.
 
   explain_law_simply: |
     Explain norm {{.norm_id}} in plain language.{{if .audience}} Audience: {{.audience}}.{{end}}{{if .lang}} Respond in {{.lang}}.{{else}} Respond in the user's language (default Spanish).{{end}}

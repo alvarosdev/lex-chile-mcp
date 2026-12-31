@@ -220,12 +220,8 @@ func formatNorma(norma bcn.NormaFull, args GetLawArgs, scope normaScope) string 
 	fmt.Fprintf(&b, "Type: %s · Source: %s N° %s\n",
 		formatTipos(m.TiposNumeros), m.Fuente, m.NumeroFuente)
 	fmt.Fprintf(&b, "Organism: %s\n", strings.Join(m.Organismos, "; "))
-	fmt.Fprintf(&b, "Published: %s · In force from: %s",
-		m.FechaPublicacion, m.Vigencia.InicioVigencia)
-	if m.Vigencia.FinVigencia != "" {
-		fmt.Fprintf(&b, " to %s", m.Vigencia.FinVigencia)
-	}
-	fmt.Fprintf(&b, "\nDerogated: %t\n", m.Derogado)
+	fmt.Fprintf(&b, "Derogated: %t · Published: %s\n", m.Derogado, m.FechaPublicacion)
+	b.WriteString(formatVigencia(m.Vigencia))
 	fmt.Fprintf(&b, "Size: %s chars · %s\n", humanCount(scope.charCount), formatArticles(scope.articleCount))
 	if args.SectionID > 0 {
 		fmt.Fprintf(&b, "Section: %s\n", sectionHeading(scope.blocks, args.SectionID))

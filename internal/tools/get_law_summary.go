@@ -23,7 +23,8 @@ func RegisterGetLawSummary(srv *mcp.Server, client bcn.LawClient) {
 	registerTool(srv, &mcp.Tool{
 		Name: "get_law_summary",
 		Description: "Get a lightweight overview of a Chilean law, decree or resolution by its " +
-			"norm_id (from search_laws): title, source, matters, norm categories, the " +
+			"norm_id (from search_laws): title, source, validity (derogated flag, publication " +
+			"date and window of this version), matters, norm categories, the " +
 			"official BCN summary, the table of contents with the section ids, and the size " +
 			"of the full text. Use it FIRST to understand what a norm is about and to decide " +
 			"which sections to read with get_law(section_id=...) — avoid requesting the full " +
@@ -71,6 +72,8 @@ func formatNormaSummary(s bcn.NormaSummary, versionDate string) string {
 		fmt.Fprintf(&b, "Version: as of %s\n", versionDate)
 	}
 	fmt.Fprintf(&b, "Source: %s\n", s.Fuente)
+	fmt.Fprintf(&b, "Derogated: %t · Published: %s\n", s.Derogado, s.FechaPublicacion)
+	b.WriteString(formatVigencia(s.Vigencia))
 	if len(s.Materias) > 0 {
 		fmt.Fprintf(&b, "Matters: %s\n", strings.Join(s.Materias, ", "))
 	}
@@ -85,4 +88,17 @@ func formatNormaSummary(s bcn.NormaSummary, versionDate string) string {
 	b.WriteString("\n## Structure\n")
 	renderFoldedTOC(&b, s.Estructura, s.SectionSizes)
 	return b.String()
+}
+
+// formatVigencia states the window of the returned version. An end date does
+// not mean that the norm was derogated, and the text says so.
+func formatVigencia(v bcn.Vigencia) string {
+	switch {
+	case v.InicioVigencia == "":
+		return ""
+	case v.FinVigencia == "":
+		return fmt.Sprintf("This version is in force from %s\n", v.InicioVigencia)
+	}
+	return fmt.Sprintf("This version was in force from %s to %s (then replaced or ended; see Derogated)\n",
+		v.InicioVigencia, v.FinVigencia)
 }
