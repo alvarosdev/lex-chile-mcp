@@ -131,9 +131,8 @@ func (c *Client) newRestyClient(name string, res config.Resource, pacer resty.Ra
 		client.SetRateLimiter(pacer)
 	}
 	return client.
-		SetTransport(upstream.CountFailures(client.Transport(), breaker)).
+		SetTransport(upstream.NewTransport(client.Transport(), breaker, time.Duration(res.Timeout))).
 		SetBaseURL(res.URL).
-		SetTimeout(time.Duration(res.Timeout)).
 		SetRetryAllowNonIdempotent(true).
 		SetCircuitBreaker(breaker).
 		OnError(func(req *resty.Request, err error) {
@@ -318,8 +317,7 @@ func (c *Client) post(ctx context.Context, resource, path string, body any, time
 		return nil, fmt.Errorf("resource %q not configured", resource)
 	}
 	resp, err := client.R().
-		SetContext(ctx).
-		SetTimeout(timeout). // per attempt; ctx bounds the whole operation
+		SetContext(upstream.WithAttemptTimeout(ctx, timeout)).
 		SetHeader("Accept", "application/json").
 		SetHeader("Content-Type", "application/json").
 		SetHeader("Origin", "https://www.contraloria.cl").

@@ -7,8 +7,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/alvarosdev/lex-chile-mcp/internal/config"
 )
 
 const notFoundBody = "El id de la Norma proporcionado (999999999) no se encuentra en nuestra Base de Datos."
@@ -126,5 +129,28 @@ func TestSummary_RevalidatesWhenNotConfirmedRecently(t *testing.T) {
 	summary, err := client.GetNormaSummary(context.Background(), q)
 	require.NoError(t, err)
 	require.True(t, summary.Derogado, "a law derogated meanwhile must show as derogated")
+	require.Equal(t, int32(2), calls.Load())
+}
+
+func TestGetNorma_AttemptThatHangsIsRetried(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			<-release
+		}
+		_, _ = w.Write([]byte(`{"metadatos":{"titulo_norma":"X"}}`))
+	}))
+	defer server.Close()
+	defer close(release)
+	suite := &LawClientSuite{}
+	resources := suite.testResources(server.URL)
+	law := resources.Resources[resourceGetLaw]
+	law.Timeout = config.Duration(100 * time.Millisecond)
+	resources.Resources[resourceGetLaw] = law
+
+	norma, err := NewClient(resources, suite.logger()).GetNorma(context.Background(), NormaQuery{NormID: 1})
+	require.NoError(t, err)
+	require.Equal(t, "X", norma.Metadatos.TituloNorma)
 	require.Equal(t, int32(2), calls.Load())
 }

@@ -97,7 +97,7 @@ func TestShare_LimitBoundsTheWork(t *testing.T) {
 	})
 }
 
-func TestCountFailures_TimeoutsOpenTheBreaker(t *testing.T) {
+func TestTransport_TimeoutsOpenTheBreaker(t *testing.T) {
 	var calls atomic.Int32
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -111,8 +111,8 @@ func TestCountFailures_TimeoutsOpenTheBreaker(t *testing.T) {
 		FailureThreshold: 2, SuccessThreshold: 1, ResetTimeout: config.Duration(time.Minute),
 	})
 	client := resty.New()
-	client.SetTransport(CountFailures(client.Transport(), breaker)).
-		SetCircuitBreaker(breaker).SetTimeout(50 * time.Millisecond)
+	client.SetTransport(NewTransport(client.Transport(), breaker, 50*time.Millisecond)).
+		SetCircuitBreaker(breaker)
 
 	// Requests canceled by the caller do not count.
 	canceled, cancel := context.WithCancel(context.Background())
@@ -150,7 +150,7 @@ func testBreaker() *resty.CircuitBreakerCount {
 	})
 }
 
-func TestCountFailures_AnswerThatStopsHalfwayCounts(t *testing.T) {
+func TestTransport_AnswerThatStopsHalfwayCounts(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("half"))
@@ -160,7 +160,7 @@ func TestCountFailures_AnswerThatStopsHalfwayCounts(t *testing.T) {
 	defer server.Close()
 	defer close(release)
 	breaker := testBreaker()
-	client := http.Client{Transport: CountFailures(http.DefaultTransport, breaker), Timeout: 50 * time.Millisecond}
+	client := http.Client{Transport: NewTransport(http.DefaultTransport, breaker, 50*time.Millisecond)}
 	resp, err := client.Get(server.URL)
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -170,13 +170,13 @@ func TestCountFailures_AnswerThatStopsHalfwayCounts(t *testing.T) {
 	require.ErrorIs(t, breaker.Allow(), resty.ErrCircuitBreakerOpen)
 }
 
-func TestCountFailures_CompleteAnswerDoesNotCount(t *testing.T) {
+func TestTransport_CompleteAnswerDoesNotCount(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	}))
 	defer server.Close()
 	breaker := testBreaker()
-	client := http.Client{Transport: CountFailures(http.DefaultTransport, breaker)}
+	client := http.Client{Transport: NewTransport(http.DefaultTransport, breaker, time.Minute)}
 	resp, err := client.Get(server.URL)
 	require.NoError(t, err)
 	defer resp.Body.Close()
@@ -185,7 +185,7 @@ func TestCountFailures_CompleteAnswerDoesNotCount(t *testing.T) {
 	require.NoError(t, breaker.Allow())
 }
 
-func TestCountFailures_OperationLimitDoesNotCount(t *testing.T) {
+func TestTransport_OperationLimitDoesNotCount(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 	defer server.Close()
@@ -195,7 +195,7 @@ func TestCountFailures_OperationLimitDoesNotCount(t *testing.T) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
 	require.NoError(t, err)
-	_, err = CountFailures(http.DefaultTransport, breaker).RoundTrip(req)
+	_, err = NewTransport(http.DefaultTransport, breaker, time.Minute).RoundTrip(req)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.NoError(t, breaker.Allow())
 }

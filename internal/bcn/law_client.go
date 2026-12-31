@@ -139,9 +139,8 @@ func (c *Client) newRestyClient(name string, res config.Resource) *resty.Client 
 	breaker := upstream.NewBreaker(res.CircuitBreaker)
 	client := resty.New()
 	return client.
-		SetTransport(notFoundTransport{base: upstream.CountFailures(client.Transport(), breaker)}).
+		SetTransport(notFoundTransport{base: upstream.NewTransport(client.Transport(), breaker, time.Duration(res.Timeout))}).
 		SetBaseURL(res.URL).
-		SetTimeout(time.Duration(res.Timeout)).
 		SetCircuitBreaker(breaker).
 		OnError(func(req *resty.Request, err error) {
 			c.logger.Debug("bcn request attempt failed",

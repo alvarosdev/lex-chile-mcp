@@ -11,12 +11,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/alvarosdev/lex-chile-mcp/internal/config"
+	"github.com/alvarosdev/lex-chile-mcp/internal/upstream"
 )
 
 // The hits below keep the shape of real responses (2026-12-30): the _id of
@@ -269,4 +271,35 @@ func TestClient_CancelingOneCallerDoesNotFailTheOther(t *testing.T) {
 	require.ErrorIs(t, <-first, context.Canceled)
 	close(release)
 	require.NoError(t, <-second)
+}
+
+func TestPost_AttemptThatHangsIsRetried(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	client := serveHits(t, func(cgrSearchRequest) string {
+		if calls.Add(1) == 1 {
+			<-release
+		}
+		return envelope(0)
+	})
+	t.Cleanup(func() { close(release) }) // runs before the server closes
+	ctx, cancel := upstream.WithLimit(context.Background(), 5*time.Second)
+	defer cancel()
+	retry := config.Retry{Attempts: 1, Backoff: config.Duration(time.Millisecond), MaxBackoff: config.Duration(time.Millisecond)}
+	start := time.Now()
+	_, err := client.post(ctx, resourceCgrSearch, "/x", cgrSearchRequest{}, 100*time.Millisecond, retry, 1000)
+	require.NoError(t, err)
+	require.Equal(t, int32(2), calls.Load())
+	require.Less(t, time.Since(start), 3*time.Second)
+}
+
+func TestPost_FullQueueAsksToRetryLater(t *testing.T) {
+	client := serveHits(t, func(cgrSearchRequest) string { return envelope(0) })
+	client.clients[resourceCgrSearch].SetRateLimiter(upstream.NewPacer(time.Hour))
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, err := client.Search(ctx, SearchParams{Query: "a"})
+	require.NoError(t, err)
+	_, err = client.post(ctx, resourceCgrSearch, "/x", cgrSearchRequest{}, time.Second, config.Retry{}, 1000)
+	require.ErrorIs(t, err, errBusy)
 }

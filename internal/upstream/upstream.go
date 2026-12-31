@@ -28,32 +28,52 @@ func NewBreaker(cfg config.CircuitBreaker) *resty.CircuitBreakerCount {
 	)
 }
 
-// CountFailures makes transport failures (timeouts, refused connections)
-// count for the breaker. resty only counts the answers it receives, so a
-// service that hangs would never open it.
-func CountFailures(base http.RoundTripper, breaker resty.CircuitBreaker) http.RoundTripper {
-	return failureCounter{base: base, breaker: breaker}
+// NewTransport adds two things that resty does not do:
+//
+//   - It bounds each attempt by timeout (see WithAttemptTimeout). resty drops
+//     its own timeout when the context has a deadline, as every operation
+//     here does, so one hung attempt would use the time of all the retries.
+//   - It makes transport failures (timeouts, refused connections) count for
+//     the breaker. resty only counts the answers it receives, so a service
+//     that hangs would never open it.
+func NewTransport(base http.RoundTripper, breaker resty.CircuitBreaker, timeout time.Duration) http.RoundTripper {
+	return transport{base: base, breaker: breaker, timeout: timeout}
 }
 
-type failureCounter struct {
+type transport struct {
 	base    http.RoundTripper
 	breaker resty.CircuitBreaker
+	timeout time.Duration
 }
 
-func (t failureCounter) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := t.base.RoundTrip(req)
+type attemptTimeout struct{}
+
+// WithAttemptTimeout replaces the attempt timeout of the transport for the
+// requests of ctx.
+func WithAttemptTimeout(ctx context.Context, timeout time.Duration) context.Context {
+	return context.WithValue(ctx, attemptTimeout{}, timeout)
+}
+
+func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	timeout := t.timeout
+	if v, ok := req.Context().Value(attemptTimeout{}).(time.Duration); ok {
+		timeout = v
+	}
+	attempt, cancel := context.WithTimeout(req.Context(), timeout)
+	resp, err := t.base.RoundTrip(req.WithContext(attempt))
 	if err != nil {
+		cancel()
 		t.count(req.Context(), err)
 		return resp, err
 	}
-	resp.Body = &countedBody{ReadCloser: resp.Body, counter: t, ctx: req.Context()}
+	resp.Body = &countedBody{ReadCloser: resp.Body, transport: t, ctx: req.Context(), cancel: cancel}
 	return resp, nil
 }
 
 // count records a failure of the service. A canceled request, or one that ran
 // out of the time of the whole operation (which includes waiting for its
 // turn), says nothing about the service.
-func (t failureCounter) count(ctx context.Context, err error) {
+func (t transport) count(ctx context.Context, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
@@ -65,19 +85,26 @@ func (t failureCounter) count(ctx context.Context, err error) {
 	})
 }
 
-// countedBody counts an answer that stops halfway.
+// countedBody counts an answer that stops halfway, and ends the attempt when
+// the body is closed.
 type countedBody struct {
 	io.ReadCloser
-	counter failureCounter
-	ctx     context.Context
-	failed  bool
+	transport transport
+	ctx       context.Context
+	cancel    context.CancelFunc
+	failed    bool
+}
+
+func (b *countedBody) Close() error {
+	defer b.cancel()
+	return b.ReadCloser.Close()
 }
 
 func (b *countedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if err != nil && err != io.EOF && !b.failed {
 		b.failed = true
-		b.counter.count(b.ctx, err)
+		b.transport.count(b.ctx, err)
 	}
 	return n, err
 }
