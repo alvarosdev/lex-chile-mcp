@@ -46,6 +46,9 @@ type transport struct {
 	timeout time.Duration
 }
 
+// maxAttempt bounds the attempts of a resource without timeout.
+const maxAttempt = time.Minute
+
 type attemptTimeout struct{}
 
 // WithAttemptTimeout replaces the attempt timeout of the transport for the
@@ -58,6 +61,9 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	timeout := t.timeout
 	if v, ok := req.Context().Value(attemptTimeout{}).(time.Duration); ok {
 		timeout = v
+	}
+	if timeout <= 0 { // no own limit: the operation bounds the attempt
+		timeout = maxAttempt
 	}
 	attempt, cancel := context.WithTimeout(req.Context(), timeout)
 	resp, err := t.base.RoundTrip(req.WithContext(attempt))

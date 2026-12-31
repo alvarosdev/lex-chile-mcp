@@ -47,9 +47,9 @@ mock: ## Regenerate mocks (mockery, declared as a Go tool)
 	go tool mockery
 
 vuln: ## Scan dependencies for known vulnerabilities (govulncheck, pinned)
-	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
 
-check: ## Full local verification, same as CI: build + vet + test
+check: ## Full local verification, build + vet + test (CI adds -race and govulncheck)
 	$(MAKE) build vet test
 
 clean: ## Remove bin/ and dist/
@@ -61,7 +61,7 @@ podman-build: ## Build the container image with podman
 
 podman-run: podman-build ## Run the image with podman (port 8000, health at /health)
 	-podman rm -f $(CONTAINER)
-	podman run -d --name $(CONTAINER) -p 8000:8000 \
+	podman run -d --name $(CONTAINER) -p 127.0.0.1:8000:8000 \
 		--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
 		-e MCP_AUTH_TOKEN=$${MCP_AUTH_TOKEN:-} \
 		$(IMAGE)

@@ -63,7 +63,7 @@ func makeGetCgrAuditoria(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrAuditori
 			}
 			return errorResult(fmt.Sprintf("get cgr auditoria failed: %v", err)), GetCgrAuditoriaOutput{}, nil
 		}
-		view, err := viewPart(full.ContenidoPDF, part)
+		view, err := viewPart(args.AuditoriaID, full.ContenidoPDF, part)
 		if err != nil {
 			return errorResult(err.Error()), GetCgrAuditoriaOutput{}, nil
 		}

@@ -74,7 +74,7 @@ func makeGetCgrDictamen(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrDictamenA
 			return errorResult(fmt.Sprintf("get cgr dictamen failed: %v", err)), GetCgrDictamenOutput{}, nil
 		}
 
-		view, err := viewPart(full.Documento, part)
+		view, err := viewPart(args.DictamenID, full.Documento, part)
 		if err != nil {
 			return errorResult(err.Error()), GetCgrDictamenOutput{}, nil
 		}

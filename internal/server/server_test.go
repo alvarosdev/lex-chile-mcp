@@ -164,3 +164,34 @@ func serverVersionViaInitialize(t *testing.T, srv *mcp.Server) string {
 	}
 	return ir.ServerInfo.Version
 }
+
+func TestConfigValidate(t *testing.T) {
+	valid := []Config{
+		{Transport: "http"}, {Transport: "stdio", Path: "ignored"},
+		{Transport: "streamable-http", Path: "/a/b"}, {Transport: "sse"},
+	}
+	for _, cfg := range valid {
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate(%+v) = %v", cfg, err)
+		}
+	}
+	invalid := []Config{
+		{Transport: "studio"}, {Transport: "http", Path: "mcp"},
+		{Transport: "http", Path: "/health"}, {Transport: "http", Path: "/{x}"},
+	}
+	for _, cfg := range invalid {
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("Validate(%+v) = nil, want an error", cfg)
+		}
+	}
+}
+
+func TestConfigLoopback(t *testing.T) {
+	for host, want := range map[string]bool{
+		"127.0.0.1": true, "::1": true, "localhost": true, "0.0.0.0": false, "192.168.1.5": false, "": false,
+	} {
+		if got := (Config{Host: host}).Loopback(); got != want {
+			t.Errorf("Loopback(%q) = %t, want %t", host, got, want)
+		}
+	}
+}

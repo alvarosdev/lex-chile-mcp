@@ -57,7 +57,7 @@ func makeGetCgrInstructivo(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrInstru
 			}
 			return errorResult(fmt.Sprintf("get cgr instructivo failed: %v", err)), GetCgrInstructivoOutput{}, nil
 		}
-		view, err := viewPart(full.Documento, part)
+		view, err := viewPart(args.InstructivoID, full.Documento, part)
 		if err != nil {
 			return errorResult(err.Error()), GetCgrInstructivoOutput{}, nil
 		}

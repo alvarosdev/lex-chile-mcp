@@ -34,13 +34,14 @@ func checkPart(part int) (int, error) {
 	return part, nil
 }
 
-// viewPart cuts the requested part of doc within the output budget.
-func viewPart(doc string, part int) (documentView, error) {
+// viewPart cuts the requested part of doc within the output budget. id names
+// the document in the error.
+func viewPart(id, doc string, part int) (documentView, error) {
 	pages := cgr.PaginateStandard(doc)
 	total := len([]rune(doc))
 	if part > pages.Count() {
-		return documentView{}, fmt.Errorf("part must be between 1 and %d (%s chars), got %d",
-			pages.Count(), humanCount(total), part)
+		return documentView{}, fmt.Errorf("part must be between 1 and %d for %q (%s chars), got %d",
+			pages.Count(), id, humanCount(total), part)
 	}
 	page := pages.Range(part - 1)
 	return documentView{

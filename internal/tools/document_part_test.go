@@ -78,12 +78,13 @@ func TestEveryGetter_DeliversTheWholeDocumentInParts(t *testing.T) {
 			text, _, isError = call(3)
 			require.True(t, isError)
 			require.Contains(t, text, "part must be between 1 and 2")
+			require.Contains(t, text, tc.id)
 		})
 	}
 }
 
 func TestContable_ParteWithoutTextoIsNotAnEmptyDocument(t *testing.T) {
-	view, err := viewPart("", 1)
+	view, err := viewPart("E1", "", 1)
 	require.NoError(t, err)
 	full := cgr.ContableFull{ContableSummary: cgr.ContableSummary{DocID: "E1", Parte: "Dar cumplimiento."}}
 	text := formatContable(full, view)

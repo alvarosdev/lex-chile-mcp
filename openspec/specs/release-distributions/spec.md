@@ -65,3 +65,10 @@ El flujo de release SHALL derivar la versión de las distribuciones cross-platfo
 #### Scenario: Tag OCI coincide con versión del binario
 - **WHEN** el job `docker` publica `ghcr.io/owner/repo:1.2.0`
 - **THEN** el binario dentro de esa imagen reporta `1.2.0` (no `0.1.0` stale ni `dev`)
+
+### Requirement: Verificación previa a la publicación
+El workflow de release DEBE ejecutar los tests, vet y el escaneo de vulnerabilidades de CI antes de publicar la imagen o las distribuciones.
+
+#### Scenario: Un test falla
+- **WHEN** un test falla en el workflow de release
+- **THEN** no se publica ninguna imagen ni se crea el release

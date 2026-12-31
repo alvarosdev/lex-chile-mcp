@@ -62,7 +62,7 @@ func makeGetCgrConsolidado(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrConsol
 		if consolidadoID == "" {
 			consolidadoID = trimmed
 		}
-		view, err := viewPart(full.ContenidoExtraido, part)
+		view, err := viewPart(args.ConsolidadoID, full.ContenidoExtraido, part)
 		if err != nil {
 			return errorResult(err.Error()), GetCgrConsolidadoOutput{}, nil
 		}

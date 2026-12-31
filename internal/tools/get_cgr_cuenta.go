@@ -55,7 +55,7 @@ func makeGetCgrCuenta(client cgr.CgrClient) mcp.ToolHandlerFor[GetCgrCuentaArgs,
 			}
 			return errorResult(fmt.Sprintf("get cgr cuenta failed: %v", err)), GetCgrCuentaOutput{}, nil
 		}
-		view, err := viewPart(full.Texto, part)
+		view, err := viewPart(args.CuentaID, full.Texto, part)
 		if err != nil {
 			return errorResult(err.Error()), GetCgrCuentaOutput{}, nil
 		}

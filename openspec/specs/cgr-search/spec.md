@@ -63,3 +63,16 @@ La búsqueda DEBE usar el resource `cgr_search` declarado en `internal/config/ap
 - **WHEN** `order` es distinto de `date|dateasc|score` o `page <=0`
 - **THEN** la tool devuelve error de argumentos sin consultar el servicio
 
+### Requirement: Cada resultado se describe por su tipo
+Con `source` `todos` o `web`, cada resultado DEBE indicar su tipo en `source` y llevar el enlace y el identificador que corresponden a ese tipo. Los resultados que no se pudieron leer DEBEN contarse en la respuesta.
+
+#### Scenario: Búsqueda en todas las fuentes
+- **WHEN** una búsqueda `source: todos` devuelve una auditoría y una página web
+- **THEN** la auditoría remite a `get_cgr_auditoria` y la página web solo a su URL
+
+### Requirement: Ritmo hacia Contraloría
+El servidor DEBE espaciar sus peticiones a `contraloria.cl` según `min_interval` de `api.resources.yaml`, reintentos incluidos y entre todos los clientes.
+
+#### Scenario: Consultas simultáneas
+- **WHEN** llegan tres consultas distintas a la vez
+- **THEN** el servidor las envía separadas por al menos `min_interval`
