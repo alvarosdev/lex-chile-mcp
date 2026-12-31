@@ -116,7 +116,9 @@ func formatContable(c cgr.ContableFull, view documentView) string {
 	if c.Parte != "" {
 		fmt.Fprintf(&b, "\n## Parte\n\n%s\n", c.Parte)
 	}
-	b.WriteString(view.section("Texto", "Documento sin contenido"))
+	if c.Texto != "" || c.Parte == "" {
+		b.WriteString(view.section("Texto", "Documento sin contenido"))
+	}
 	b.WriteString("\n---\n**Citación:**\n")
 	fmt.Fprintf(&b, "- Visualización: %s\n", c.URL)
 	fmt.Fprintf(&b, "- Descarga PDF: %s\n", c.PDFURL)

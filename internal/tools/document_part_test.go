@@ -81,3 +81,15 @@ func TestEveryGetter_DeliversTheWholeDocumentInParts(t *testing.T) {
 		})
 	}
 }
+
+func TestContable_ParteWithoutTextoIsNotAnEmptyDocument(t *testing.T) {
+	view, err := viewPart("", 1)
+	require.NoError(t, err)
+	full := cgr.ContableFull{ContableSummary: cgr.ContableSummary{DocID: "E1", Parte: "Dar cumplimiento."}}
+	text := formatContable(full, view)
+	require.Contains(t, text, "Dar cumplimiento.")
+	require.NotContains(t, text, "sin contenido")
+
+	full.Parte = ""
+	require.Contains(t, formatContable(full, view), "Documento sin contenido")
+}
